@@ -1,0 +1,1 @@
+{"api_token":"SCEGLI_UN_TOKEN_LUNGO_E_CASUALE","app_url":"https://tuo-dominio.example/","application_id":"IL_TUO_APPLICATION_ID_ENABLE_BANKING","aspsp_country":"IT","aspsp_name":"NOME_DELLA_TUA_BANCA","host":"127.0.0.1","pem_path":"./enablebanking.pem","port":8790,"redirect_url":"https://tuo-dominio.example/bank/callback"}

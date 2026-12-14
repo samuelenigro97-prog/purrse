@@ -1,0 +1,9 @@
+# Segreti e dati locali: MAI versionare
+app/bank-token.json
+backend/config.json
+backend/state.json
+backend/cache.json
+*.pem
+*.key
+.env
+app/seed.json
