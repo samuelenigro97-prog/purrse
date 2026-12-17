@@ -9,14 +9,14 @@ const r2 = parseCSV('Data,Descrizione,Dare,Avere\n2025-03-05,Netflix,12.99,\n202
 assert.deepEqual(r2.map(x => x.amount), [-12.99, 50]);
 const o = parseOFX('<OFX><STMTTRN><DTPOSTED>20250305120000<TRNAMT>-9.90<NAME>SPOTIFY</STMTTRN>');
 assert.deepEqual(o, [{ date: '2025-03-05', amount: -9.9, description: 'SPOTIFY' }]);
-assert.equal(categorize(r[0]), 'Spesa');
+assert.equal(categorize(r[0]), 'Alimentari e supermercati');
 assert.equal(categorize(r[1]), 'Stipendio');
-assert.equal(categorize({ description: 'XYZ SRL ROMA', amount: -5 }, { [merchantKey('XYZ SRL ROMA')]: 'Svago' }), 'Svago');
+assert.equal(categorize({ description: 'XYZ SRL ROMA', amount: -5 }, { [merchantKey('XYZ SRL ROMA')]: 'Tempo libero' }), 'Tempo libero');
 console.log('ok');
 import { parseRows } from '../app/js/parse.js';
 const b = parseRows([['Data valuta','Data','Parola chiave','Movimento','Importo','Valuta'],['11/12/2026','14/12/2026','Lidl   milano','Pagamento con carta','-44.02','EUR']]);
 assert.deepEqual(b, [{ date: '2026-12-11', amount: -44.02, description: 'Lidl milano Pagamento con carta', name: 'Lidl' }]);
-assert.equal(categorize(b[0]), 'Spesa');
+assert.equal(categorize(b[0]), 'Alimentari e supermercati');
 console.log('ok rows');
 import { periodOf, shiftMonth, filterTx, splitTx, budgetStatus, trendSeries, compareMonths, leftAfterFixed, toCSV, parseTags } from '../app/js/logic.js';
 assert.equal(periodOf('2026-03-05', 1), '2026-03');
@@ -25,15 +25,15 @@ assert.equal(periodOf('2026-03-27', 27), '2026-03');
 assert.equal(periodOf('2026-01-05', 27), '2025-12');
 assert.equal(shiftMonth('2026-01', -1), '2025-12');
 const T = [
-  { date: '2026-03-02', amount: -20, description: 'CONAD', name: 'Conad', category: 'Spesa', tags: ['casa'] },
+  { date: '2026-03-02', amount: -20, description: 'CONAD', name: 'Conad', category: 'Alimentari e supermercati', tags: ['casa'] },
   { date: '2026-03-03', amount: 1500, description: 'STIPENDIO', name: 'Stipendio', category: 'Stipendio' },
-  { date: '2026-03-04', amount: -200, description: 'GIROCONTO', name: 'Giroconto', category: 'Bonifici', type: 'transfer' },
-  { date: '2026-02-02', amount: -20, description: 'CONAD', name: 'Conad', category: 'Spesa' },
+  { date: '2026-03-04', amount: -200, description: 'GIROCONTO', name: 'Giroconto', category: 'Contanti e servizi bancari', type: 'transfer' },
+  { date: '2026-02-02', amount: -20, description: 'CONAD', name: 'Conad', category: 'Alimentari e supermercati' },
 ];
 assert.equal(filterTx(T, {}).length, 4);
 assert.equal(filterTx(T, { type: 'expense' }).length, 2);
 assert.equal(filterTx(T, { type: 'transfer' }).length, 1);
-assert.equal(filterTx(T, { category: 'Spesa', tag: 'casa' }).length, 1);
+assert.equal(filterTx(T, { category: 'Alimentari e supermercati', tag: 'casa' }).length, 1);
 assert.equal(filterTx(T, { q: 'conad' }).length, 2);
 const sp = splitTx(T[0], 8, 'Shopping', 'id2');
 assert.deepEqual(sp.map(x => x.amount), [-12, -8]);
@@ -45,21 +45,21 @@ assert.equal(budgetStatus(120, 100).level, 'over');
 assert.equal(budgetStatus(120, 100).left, -20);
 const ts = trendSeries(T, '2026-03', 2);
 assert.deepEqual(ts.map(x => [x.month, x.earned, x.spent]), [['2026-02', 0, 20], ['2026-03', 1500, 20]]);
-const cmp = compareMonths({ earned: 1500, spent: 40, byCat: { Spesa: 40 } }, { earned: 1000, spent: 20, byCat: { Spesa: 20 } });
+const cmp = compareMonths({ earned: 1500, spent: 40, byCat: { 'Alimentari e supermercati': 40 } }, { earned: 1000, spent: 20, byCat: { 'Alimentari e supermercati': 20 } });
 assert.equal(cmp.spentDeltaPct, 100);
-assert.deepEqual(cmp.topIncrease, { category: 'Spesa', delta: 20 });
+assert.deepEqual(cmp.topIncrease, { category: 'Alimentari e supermercati', delta: 20 });
 assert.equal(leftAfterFixed(1500, 900, 200), 400);
 assert.deepEqual(parseTags(' Viaggio, casa ,viaggio '), ['viaggio', 'casa']);
 assert.ok(toCSV(T).includes('02/03/2026'));
 console.log('ok logic');
 // Categorizzazione intelligente: merchantKey pulito, regole utente e nuove regole italiane
 assert.equal(merchantKey('PAGAMENTO POS CONAD'), 'conad');
-assert.equal(merchantKey('Sumup *pizzeria sole Pagamento con carta'), 'pizzeria sole');
+assert.equal(merchantKey('Sumup *trattoria Pagamento con carta'), 'trattoria');
 assert.equal(merchantKey({ name: 'Apple one', description: 'Bonifico ricevuto Apple one' }), 'apple one');
-assert.equal(categorize({ name: 'Bar centrale s.p.a.', description: 'Bar centrale s.p.a. Pagamento con carta', amount: -1 }), 'Ristoranti');
-assert.equal(categorize({ name: 'Apple one', description: 'Bonifico ricevuto Apple one', amount: 13 }), 'Abbonamenti');
-assert.equal(categorize({ name: 'Forno antico srls', description: 'Forno antico srls', amount: -15 }, {}, [{ pattern: 'forno antico', category: 'Ristoranti' }]), 'Ristoranti');
-assert.equal(categorize({ name: 'A.due srl', description: 'A.due srl Pagamento con carta', amount: -40 }, { 'due': 'Shopping' }), 'Shopping');
+assert.equal(categorize({ name: 'Trattoria da Mario', description: 'Trattoria da Mario Pagamento con carta', amount: -1 }), 'Ristoranti e bar');
+assert.equal(categorize({ name: 'Apple one', description: 'Bonifico ricevuto Apple one', amount: 13 }), 'Tempo libero');
+assert.equal(categorize({ name: 'Triscala srls', description: 'Triscala srls', amount: -15 }, {}, [{ pattern: 'triscala', category: 'Ristoranti e bar' }]), 'Ristoranti e bar');
+assert.equal(categorize({ name: 'Y.due srl', description: 'Y.due srl Pagamento con carta', amount: -40 }, { 'due': 'Shopping' }), 'Shopping');
 console.log('ok smart-categorize');
 // Conti: migrazione, saldo per conto, saldo totale e filtro accountId
 import { ensureAccounts, accountBalance, totalBalance } from '../app/js/logic.js';
@@ -76,13 +76,13 @@ console.log('ok accounts');
 // PR 2: campi movimento, formatListAmount, dayTotal, excludeFromStats, filtri estesi
 import { isExcluded, normalizeTx, formatListAmount, dayTotal } from '../app/js/logic.js';
 assert.equal(formatListAmount(-26), '−26,00€');
-assert.equal(formatListAmount(1416), '1.416,00€');
+assert.equal(formatListAmount(1416), '+1.416,00€');
 const nt = normalizeTx({ id: 'x1', amount: -15, date: '2026-12-11' });
 assert.deepEqual([nt.currency, nt.note, nt.starred, nt.excludeFromStats, nt.seen, nt.isRecurring], ['EUR', '', false, false, true, false]);
 const dList = [
-  { id: '1', date: '2026-12-11', amount: -30, name: 'Cena', note: 'con amici', starred: true, seen: false },
+  { id: '1', date: '2026-12-11', amount: -30, name: 'Cena', note: 'con Luca', starred: true, seen: false },
   { id: '2', date: '2026-12-11', amount: 10, name: 'Rimborso', isRecurring: true },
-  { id: '3', date: '2026-12-11', amount: -200, name: 'Spesa rimborsabile', excludeFromStats: true, accountId: 'bank' },
+  { id: '3', date: '2026-12-11', amount: -200, name: 'Alimentari e supermercati rimborsabile', excludeFromStats: true, accountId: 'bank' },
   { id: '4', date: '2026-12-11', amount: -500, name: 'Giroconto', type: 'transfer', accountId: 'bank' },
 ];
 assert.equal(isExcluded(dList[0]), false);
@@ -97,7 +97,7 @@ assert.equal(filterTx(dList, { starred: true }).length, 1);
 assert.equal(filterTx(dList, { unseen: true }).length, 1);
 assert.equal(filterTx(dList, { type: 'recurring' }).length, 1);
 assert.equal(filterTx(dList, { type: 'excluded' }).length, 1);
-assert.equal(filterTx(dList, { q: 'amici' }).length, 1);
+assert.equal(filterTx(dList, { q: 'luca' }).length, 1);
 console.log('ok pr2');
 // v0.13.0: mapBankTx, dedupe per bankId, ensureBankAccount e soglia auto-sync 6h
 import { mapBankTx, mergeBankTransactions, ensureBankAccount, shouldAutoSyncBank } from '../app/js/logic.js';
@@ -119,7 +119,7 @@ const preExisting = [{ id: 'loc1', date: '2026-12-01', amount: -10, name: 'Caffe
 const m1 = mergeBankTransactions(preExisting, feed, { accountId: 'bank', categorizeFn: t => categorize(t) });
 assert.equal(m1.added.length, 2);
 assert.equal(m1.tx.length, 3);
-assert.equal(m1.added[0].category, 'Spesa');
+assert.equal(m1.added[0].category, 'Alimentari e supermercati');
 assert.equal(m1.added[1].category, 'Stipendio');
 assert.equal(m1.added[0].seen, false);
 
@@ -130,6 +130,7 @@ assert.equal(m2.tx.length, 3);
 const bankEns = ensureBankAccount([{ id: 'default', name: 'Conto principale', type: 'bank', initialBalance: 0 }]);
 assert.equal(bankEns.changed, true);
 assert.equal(bankEns.account.name, 'Conto bancario');
+assert.equal(ensureBankAccount([], 'Banca Esempio').account.name, 'Banca Esempio');
 assert.equal(ensureBankAccount(bankEns.accounts).changed, false);
 
 const now = Date.parse('2026-12-13T22:00:00Z');
@@ -147,7 +148,7 @@ assert.equal(categorize({ name: bank2.name, description: bank2.description, amou
 const bank3 = mapBankTx({ id: 'b3', date: '2026-12-10', description: 'ADEUDO A SU CARGO // PAGO DE ADEUDO DIRECTO SEPA // N 2026314000746599 eBay S.a.r.l. eBay S.a.r.l.', amount: -30 }, { accountId: 'bank' });
 assert.equal(bank3.name, 'Addebito SEPA · eBay S.a.r.l.');
 const mRaw = mergeBankTransactions(
-  [{ id: 'x1', bankId: 'b1', date: '2026-12-10', amount: -20, name: 'PAGO CON TARJETA EN SUPERMERCADOS // PAGO CON TARJETA // LIDL 4553 MILANO IT LIDL 4553', description: 'PAGO CON TARJETA EN SUPERMERCADOS // PAGO CON TARJETA // LIDL 4553 MILANO IT LIDL 4553', category: 'Spesa', accountId: 'bank' }],
+  [{ id: 'x1', bankId: 'b1', date: '2026-12-10', amount: -20, name: 'PAGO CON TARJETA EN SUPERMERCADOS // PAGO CON TARJETA // LIDL 4553 MILANO IT LIDL 4553', description: 'PAGO CON TARJETA EN SUPERMERCADOS // PAGO CON TARJETA // LIDL 4553 MILANO IT LIDL 4553', category: 'Alimentari e supermercati', accountId: 'bank' }],
   [{ id: 'b1', date: '2026-12-10', description: 'PAGO CON TARJETA EN SUPERMERCADOS // PAGO CON TARJETA // LIDL 4553 MILANO IT LIDL 4553', amount: -20 }],
   { accountId: 'bank' });
 assert.equal(mRaw.tx[0].name, 'Lidl 4553');
@@ -158,39 +159,567 @@ console.log('ok bank-names');
 // PR 3: etichette categorie, totali per etichetta, obiettivi %, budget entità, stato ricorrenti
 import { labelForCategory, CATEGORY_LABELS } from '../app/js/categorize.js';
 import { monthLabelTotals, splitTargets, budgetSpent, recurringStatus } from '../app/js/logic.js';
-assert.equal(CATEGORY_LABELS['Bollette'], 'obblighi');
-assert.equal(CATEGORY_LABELS['Cura persona'], 'desideri');
-assert.equal(labelForCategory('Spesa'), 'necessita');
+assert.equal(CATEGORY_LABELS['Bollette e utenze'], 'necessita');
+assert.equal(CATEGORY_LABELS['Tempo libero'], 'desideri');
+assert.equal(labelForCategory('Alimentari e supermercati'), 'necessita');
 assert.equal(labelForCategory('Shopping'), 'desideri');
-assert.equal(labelForCategory('Bonifici'), null);
+assert.equal(labelForCategory('Altro'), null);
+assert.equal(labelForCategory('Contanti e servizi bancari'), 'necessita');
 assert.equal(labelForCategory('Stipendio'), null);
-assert.equal(labelForCategory('Spesa', { Spesa: 'desideri' }), 'desideri');
-assert.equal(labelForCategory('Spesa', { Spesa: '' }), null);
+assert.equal(labelForCategory('Alimentari e supermercati', { 'Alimentari e supermercati': 'desideri' }), 'desideri');
+assert.equal(labelForCategory('Alimentari e supermercati', { 'Alimentari e supermercati': '' }), null);
 const LT = [
   { date: '2026-03-02', amount: 2000, name: 'Stipendio', category: 'Stipendio' },
-  { date: '2026-03-03', amount: -100, name: 'Enel', category: 'Bollette' },
-  { date: '2026-03-04', amount: -50, name: 'Conad', category: 'Spesa' },
-  { date: '2026-03-05', amount: -30, name: 'Netflix', category: 'Abbonamenti' },
-  { date: '2026-03-06', amount: -70, name: 'Bonifico amico', category: 'Bonifici' },
-  { date: '2026-03-07', amount: -999, name: 'Giroconto', category: 'Bonifici', type: 'transfer' },
-  { date: '2026-02-07', amount: -40, name: 'Conad', category: 'Spesa' },
+  { date: '2026-03-03', amount: -100, name: 'Enel', category: 'Bollette e utenze' },
+  { date: '2026-03-04', amount: -50, name: 'Conad', category: 'Alimentari e supermercati' },
+  { date: '2026-03-05', amount: -30, name: 'Netflix', category: 'Tempo libero' },
+  { date: '2026-03-06', amount: -70, name: 'Bonifico amico', category: 'Altro' },
+  { date: '2026-03-07', amount: -999, name: 'Giroconto', category: 'Contanti e servizi bancari', type: 'transfer' },
+  { date: '2026-02-07', amount: -40, name: 'Conad', category: 'Alimentari e supermercati' },
 ];
 const lt = monthLabelTotals(LT, '2026-03');
-assert.deepEqual(lt.labels, { obblighi: 100, necessita: 50, desideri: 30 });
+assert.deepEqual(lt.labels, { necessita: 150, desideri: 30 });
 assert.equal(lt.unlabeled, 70);
 assert.equal(lt.income, 2000);
 assert.equal(lt.spent, 250);
 assert.equal(lt.saved, 1750);
 assert.deepEqual(splitTargets(2000, { save: 20, fixed: 50, fun: 30 }), { save: 400, fixed: 1000, fun: 600 });
 assert.deepEqual(splitTargets(1000), { save: 200, fixed: 500, fun: 300 });
-const budEnt = { id: 'b1', nome: 'Casa', categorie: ['Bollette', 'Casa'], limit: 300, alert: 80 };
+const budEnt = { id: 'b1', nome: 'Casa', categorie: ['Bollette e utenze', 'Casa'], limit: 300, alert: 80 };
 assert.equal(budgetSpent(budEnt, LT, '2026-03'), 100);
 assert.equal(budgetSpent(budEnt, LT, '2026-02'), 0);
-const recN = { id: 'r1', nome: 'Netflix', categoria: 'Abbonamenti', amount: -15.99, giorno: 9, accountId: 'default', attiva: true };
-const stP = recurringStatus(recN, [{ date: '2026-03-09', amount: -15.49, name: 'Netflix', category: 'Abbonamenti' }], '2026-03');
+const recN = { id: 'r1', nome: 'Netflix', categoria: 'Tempo libero', amount: -15.99, giorno: 9, accountId: 'default', attiva: true };
+const stP = recurringStatus(recN, [{ date: '2026-03-09', amount: -15.49, name: 'Netflix', category: 'Tempo libero' }], '2026-03');
 assert.equal(stP.paid, true);
 assert.equal(stP.expectedDate, '2026-03-09');
 assert.equal(recurringStatus(recN, LT, '2026-03').paid, false); // in LT Netflix è -30: fuori tolleranza ±1
 assert.equal(recurringStatus({ ...recN, giorno: 31 }, [], '2026-02').expectedDate, '2026-02-28');
-assert.equal(recurringStatus({ ...recN, attiva: false }, [{ date: '2026-03-09', amount: -15.99, name: 'Netflix', category: 'Abbonamenti' }], '2026-03').paid, false);
+assert.equal(recurringStatus({ ...recN, attiva: false }, [{ date: '2026-03-09', amount: -15.99, name: 'Netflix', category: 'Tempo libero' }], '2026-03').paid, false);
 console.log('ok pr3');
+
+// Restyle 0.15: umore della mascotte dagli aggregati del mese
+import { mascotMood } from '../app/js/logic.js';
+assert.equal(mascotMood({ saved: 500, saveGoal: 400, budgetsOver: 0 }), 'contenta');
+assert.equal(mascotMood({ saved: 400, saveGoal: 400, budgetsOver: 0 }), 'contenta');
+assert.equal(mascotMood({ saved: 100, saveGoal: 400, budgetsOver: 0 }), 'neutra');
+assert.equal(mascotMood({ saved: 0, saveGoal: 0, budgetsOver: 0 }), 'neutra');
+assert.equal(mascotMood({}), 'neutra');
+assert.equal(mascotMood({ saved: 900, saveGoal: 400, budgetsOver: 1 }), 'in-rosso');
+assert.equal(mascotMood({ saved: -50, saveGoal: 400, budgetsOver: 0 }), 'in-rosso');
+console.log('ok mascot');
+
+// Semplificazione Necessità & Desideri: migrazione delle etichette legacy.
+// Il vecchio blocco "Obblighi" confluisce in "Necessità"; "Nessuna" (stringa
+// vuota) resta invariata; i valori sconosciuti vengono scartati.
+import { migrateLabelOverrides } from '../app/js/logic.js';
+import { LABEL_NAMES } from '../app/js/categorize.js';
+assert.deepEqual(migrateLabelOverrides({ 'Bollette e utenze': 'obblighi' }), { 'Bollette e utenze': 'necessita' });
+assert.deepEqual(migrateLabelOverrides({ Casa: 'Obblighi', 'Alimentari e supermercati': 'Necessità', 'Tempo libero': 'Desideri' }), { Casa: 'necessita', 'Alimentari e supermercati': 'necessita', 'Tempo libero': 'desideri' });
+assert.deepEqual(migrateLabelOverrides({ 'Alimentari e supermercati': 'necessita', Shopping: 'desideri', Bonifici: '' }), { 'Alimentari e supermercati': 'necessita', Shopping: 'desideri', Bonifici: '' });
+assert.deepEqual(migrateLabelOverrides({ 'Alimentari e supermercati': 'valore-sconosciuto' }), {});
+assert.deepEqual(migrateLabelOverrides(), {});
+assert.deepEqual(migrateLabelOverrides(null), {});
+assert.equal(labelForCategory('Bollette e utenze', migrateLabelOverrides({ 'Bollette e utenze': 'obblighi' })), 'necessita');
+assert.equal(labelForCategory('Casa', migrateLabelOverrides({ Casa: 'obblighi' })), 'necessita');
+// I totali mensili normalizzano da soli gli override legacy: la Alimentari e supermercati con
+// override "Obblighi" finisce nelle Necessità insieme alle Bollette e utenze.
+const ltMig = monthLabelTotals(LT, '2026-03', { 'Alimentari e supermercati': 'obblighi' });
+assert.deepEqual(ltMig.labels, { necessita: 150, desideri: 30 });
+assert.equal(ltMig.unlabeled, 70);
+// Del vecchio vocabolario non resta traccia nelle mappe delle etichette.
+assert.equal(Object.values(CATEGORY_LABELS).includes('obblighi'), false);
+assert.deepEqual(Object.keys(LABEL_NAMES).sort(), ['desideri', 'necessita']);
+console.log('ok label-migration');
+
+
+// v0.25: la vecchia categoria Regali (v0.16) non esiste nel nuovo set
+// di categorie: la migrazione la rimappa in Altro e la regola integrata
+// per le gift card punta a Shopping.
+import { CATEGORIES, migrateCategoryName } from '../app/js/categorize.js';
+assert.equal(CATEGORIES['Regali'], undefined);
+assert.equal(migrateCategoryName('Regali'), 'Altro');
+assert.equal(CATEGORIES['Shopping'].icon, 'bag');
+assert.equal(labelForCategory('Shopping'), 'desideri');
+assert.equal(categorize({ name: 'Gift card', description: 'Gift card Amazon regalo', amount: -25 }), 'Shopping');
+console.log('ok regali-migrati');
+
+// v0.16: apprendimento — la regola vale per i movimenti futuri (categorize)
+// e si applica subito a quelli esistenti simili; la scelta manuale vince
+// sempre e i trasferimenti non vengono mai toccati.
+import { learnRule, applyLearnedRules, detectRecurringIds, applyRecurringDetection } from '../app/js/logic.js';
+const learned16 = learnRule({}, { name: 'Triscala srls', description: 'Triscala srls Pagamento con carta', amount: -15 }, 'Ristoranti e bar');
+assert.deepEqual(learned16, { triscala: 'Ristoranti e bar' });
+assert.equal(categorize({ name: 'Triscala srls', description: 'Triscala srls', amount: -20 }, learned16), 'Ristoranti e bar');
+const ex16 = [
+  { id: 'a', date: '2026-03-01', amount: -15, name: 'Triscala srls', description: 'Triscala srls', category: 'Altro' },
+  { id: 'b', date: '2026-03-02', amount: -15, name: 'Triscala srls', description: 'Triscala srls', category: 'Shopping', catManual: true },
+  { id: 'c', date: '2026-03-03', amount: -15, name: 'Triscala srls', description: 'Triscala srls', category: 'Contanti e servizi bancari', type: 'transfer' },
+];
+const ap16 = applyLearnedRules(ex16, learned16);
+assert.equal(ap16.tx[0].category, 'Ristoranti e bar');
+assert.equal(ap16.tx[1].category, 'Shopping'); // manuale: vince sempre
+assert.equal(ap16.tx[2].category, 'Contanti e servizi bancari'); // trasferimento: mai toccato
+assert.equal(ap16.changed, 1);
+assert.equal(ex16[0].category, 'Altro'); // input non mutato
+assert.deepEqual([normalizeTx({ id: 'z' }).catManual, normalizeTx({ id: 'z' }).recManual], [false, false]);
+const sp16 = splitTx({ date: '2026-03-02', amount: -20, description: 'CONAD', name: 'Conad', category: 'Alimentari e supermercati' }, 8, 'Shopping', 'idR');
+assert.equal(sp16[1].category, 'Shopping');
+assert.equal(sp16[1].catManual, true); // categoria della seconda parte scelta dall'utente
+console.log('ok learning');
+
+// v0.16: rilevamento abbonamenti/ricorrenze — stessa origine, stesso importo
+// (tolleranza +/-1 euro), intervalli regolari settimanali o mensili.
+const subM = ['2026-09-12', '2026-10-12', '2026-11-12', '2026-12-12'].map((d, i) => ({ id: 'n' + i, date: d, amount: -12.99, name: 'Netflix', description: 'Netflix', category: 'Tempo libero' }));
+const detM = applyRecurringDetection(subM);
+assert.equal(detM.marked, 4);
+assert.ok(detM.tx.every(t => t.isRecurring));
+assert.deepEqual([...detectRecurringIds(subM)].sort(), ['n0', 'n1', 'n2', 'n3']);
+const subW = ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map((d, i) => ({ id: 'w' + i, date: d, amount: -7.5, name: 'Palestra', description: 'Palestra', category: 'Tempo libero' }));
+assert.equal(applyRecurringDetection(subW).marked, 4);
+const irr = ['2026-11-02', '2026-11-05', '2026-11-20', '2026-12-01'].map((d, i) => ({ id: 'i' + i, date: d, amount: -7.5, name: 'Palestra', description: 'Palestra', category: 'Tempo libero' }));
+assert.equal(applyRecurringDetection(irr).marked, 0); // intervalli irregolari
+const diffAmt = ['2026-09-12', '2026-10-12', '2026-11-12'].map((d, i) => ({ id: 'd' + i, date: d, amount: [-10, -25, -10][i], name: 'Netflix', description: 'Netflix', category: 'Tempo libero' }));
+assert.equal(applyRecurringDetection(diffAmt).marked, 0); // importi troppo diversi
+const twoOnly = subM.slice(0, 2).map(t => ({ ...t, id: 't' + t.id }));
+assert.equal(applyRecurringDetection(twoOnly).marked, 0); // servono almeno 3 addebiti
+const manOff = subM.map(t => ({ ...t, id: 'm' + t.id, isRecurring: false, recManual: true }));
+const moRes = applyRecurringDetection(manOff);
+assert.equal(moRes.marked, 0);
+assert.ok(moRes.tx.every(t => t.isRecurring === false)); // toggle manuale OFF mai sovrascritto
+const manOn = [{ id: 'solo', date: '2026-12-01', amount: -9.99, name: 'Spotify', description: 'Spotify', category: 'Tempo libero', isRecurring: true, recManual: true }];
+assert.equal(applyRecurringDetection(manOn).tx[0].isRecurring, true); // ne' smarcato ne' contato
+console.log('ok recurring-detect');
+
+// v0.16: nomi puliti — l'addebito SEPA di PayPal diventa "PayPal", la carta
+// Netflix diventa "Netflix"; i nomi verbosi gia' importati si ripuliscono
+// alla sincronizzazione successiva. eBay resta com'era (test bank-names).
+const pp16 = mapBankTx({ id: 'b9', date: '2026-12-10', description: 'ADEUDO A SU CARGO // PAGO DE ADEUDO DIRECTO SEPA // N 2026348000681790 PayPal Europe S.a.r.l. et Cie S.C.A', amount: -13.98 }, { accountId: 'bank' });
+assert.equal(pp16.name, 'PayPal');
+const nf16 = mapBankTx({ id: 'b10', date: '2026-12-10', description: 'PAGO CON TARJETA EN SUSCRIPCIONES // PAGO CON TARJETA // NETFLIX.COM', amount: -12.99 }, { accountId: 'bank' });
+assert.equal(nf16.name, 'Netflix');
+const mPp = mergeBankTransactions(
+  [{ id: 'x9', bankId: 'b9', date: '2026-12-10', amount: -13.98, name: 'Addebito SEPA · PayPal Europe S.a.r.l. et Cie S.C.A', description: 'ADEUDO A SU CARGO // PAGO DE ADEUDO DIRECTO SEPA // N 2026348000681790 PayPal Europe S.a.r.l. et Cie S.C.A', category: 'Shopping', accountId: 'bank' }],
+  [{ id: 'b9', date: '2026-12-10', description: 'ADEUDO A SU CARGO // PAGO DE ADEUDO DIRECTO SEPA // N 2026348000681790 PayPal Europe S.a.r.l. et Cie S.C.A', amount: -13.98 }],
+  { accountId: 'bank' });
+assert.equal(mPp.tx[0].name, 'PayPal');
+assert.equal(mPp.added.length, 0);
+console.log('ok bank-names-016');
+
+// v0.18: rimborsi a scalare — un'entrata assegnata a una categoria con
+// etichetta scala dal totale speso di quell'etichetta e NON conta come
+// entrata nelle statistiche; senza etichetta le sezioni restano intatte;
+// in un'altra etichetta non scala questa. Il saldo del conto non cambia:
+// il rimborso resta un'entrata contabile.
+import { isRefund, sectionMovements } from '../app/js/logic.js';
+const RT = [
+  { id: 'r1', date: '2026-03-02', amount: 2000, name: 'Stipendio', category: 'Stipendio' },
+  { id: 'r2', date: '2026-03-03', amount: -200, name: 'Shopping vario', category: 'Shopping' },
+  { id: 'r3', date: '2026-03-10', amount: 20, name: 'Rimborso negozio', category: 'Shopping' },
+  { id: 'r4', date: '2026-03-05', amount: -100, name: 'Enel', category: 'Bollette e utenze' },
+  { id: 'r5', date: '2026-03-11', amount: 500, name: 'Bonifico ricevuto', category: 'Altro' },
+  { id: 'r6', date: '2026-03-12', amount: -70, name: 'Bonifico amico', category: 'Altro' },
+  { id: 'r7', date: '2026-03-13', amount: 30, name: 'Rimborso bolletta', category: 'Bollette e utenze', type: 'transfer' },
+];
+const rt = monthLabelTotals(RT, '2026-03');
+assert.deepEqual(rt.labels, { necessita: 100, desideri: 180 }); // Desideri: 200 spesi - 20 di rimborso
+assert.equal(rt.unlabeled, 70);
+assert.equal(rt.income, 2500); // stipendio + bonifico senza etichetta; il rimborso NON è entrata
+assert.equal(rt.spent, 350);   // 370 di uscite - 20 di rimborso
+assert.equal(rt.saved, 2150);
+assert.equal(isRefund(RT[2]), true);   // entrata Shopping (Desideri)
+assert.equal(isRefund(RT[4]), false);  // Altro: nessuna etichetta
+assert.equal(isRefund(RT[6]), false);  // trasferimento interno
+assert.equal(isRefund(RT[1]), false);  // uscita, non entrata
+// Il rimborso resta un'entrata per il saldo del conto (contabilità invariata)
+assert.equal(accountBalance({ id: 'default', initialBalance: 0 }, RT.map(t => ({ ...t, accountId: 'default' }))), 2180);
+// Rimborsi oltre la spesa: il totale va negativo (credito), non si blocca a zero
+const rtOver = monthLabelTotals([
+  { date: '2026-03-03', amount: -50, name: 'Netflix', category: 'Tempo libero' },
+  { date: '2026-03-10', amount: 80, name: 'Rimborso', category: 'Tempo libero' },
+], '2026-03');
+assert.equal(rtOver.labels.desideri, -30);
+assert.equal(rtOver.spent, -30);
+// Rimborso in un'altra etichetta: scala la sua, non questa
+const rtOther = monthLabelTotals([
+  { date: '2026-03-03', amount: -200, name: 'Shopping vario', category: 'Shopping' },
+  { date: '2026-03-10', amount: 20, name: 'Rimborso farmacia', category: 'Salute e benessere' },
+], '2026-03');
+assert.deepEqual(rtOther.labels, { necessita: -20, desideri: 200 });
+// Override utente che toglie l'etichetta: il "rimborso" torna entrata piena
+const rtOv = monthLabelTotals(RT, '2026-03', { Shopping: '' });
+assert.deepEqual(rtOv.labels, { necessita: 100, desideri: 0 });
+assert.equal(rtOv.unlabeled, 270);
+assert.equal(rtOv.income, 2520);
+assert.equal(rtOv.spent, 370);
+// Anche budget entità e andamento mensile usano i totali netti
+assert.equal(budgetSpent({ categorie: ['Shopping'] }, RT, '2026-03'), 180);
+const rtTrend = trendSeries(RT, '2026-03', 1);
+assert.deepEqual([rtTrend[0].earned, rtTrend[0].spent], [2500, 350]);
+console.log('ok refunds-net');
+
+// v0.18: drill-down — i movimenti che compongono il totale di una sezione
+// o di una categoria sono esattamente quelli del mese selezionato, e la
+// loro somma netta è il totale mostrato.
+const idsOf = list => list.map(t => t.id).sort();
+assert.deepEqual(idsOf(sectionMovements(RT, '2026-03', { label: 'desideri' })), ['r2', 'r3']); // spesa + suo rimborso
+assert.deepEqual(idsOf(sectionMovements(RT, '2026-03', { label: 'necessita' })), ['r4']);      // il trasferimento r7 resta fuori
+assert.deepEqual(idsOf(sectionMovements(RT, '2026-03', { label: null })), ['r6']);             // senza etichetta: solo uscite
+assert.deepEqual(idsOf(sectionMovements(RT, '2026-03', { category: 'Shopping' })), ['r2', 'r3']);
+assert.deepEqual(idsOf(sectionMovements(RT, '2026-03', { category: 'Altro' })), ['r6']);    // l'entrata senza etichetta non compone il totale categoria
+assert.deepEqual(idsOf(sectionMovements(RT, '2026-02', { label: 'desideri' })), []);
+const netOf = list => -list.reduce((s, t) => s + t.amount, 0);
+assert.equal(netOf(sectionMovements(RT, '2026-03', { label: 'desideri' })), rt.labels.desideri);
+assert.equal(netOf(sectionMovements(RT, '2026-03', { label: null })), rt.unlabeled);
+assert.equal(netOf(sectionMovements(RT, '2026-03', { category: 'Shopping' })), 180);
+console.log('ok drill-down');
+
+// v0.19: vista abbonamenti — aggregazione per esercente, prossimo rinnovo,
+// totali mensile/annuale ed equivalente mensile dei settimanali.
+import { subscriptions, forecastMonthEnd, categoryAverages } from "../app/js/logic.js";
+const subTx = [
+  { id: "s1", date: "2026-10-12", amount: -12.99, name: "Netflix", description: "Netflix", category: "Tempo libero", isRecurring: true },
+  { id: "s2", date: "2026-11-12", amount: -12.99, name: "Netflix", description: "Netflix", category: "Tempo libero", isRecurring: true },
+  { id: "s3", date: "2026-12-12", amount: -12.99, name: "Netflix", description: "Netflix", category: "Tempo libero", isRecurring: true },
+  { id: "s4", date: "2026-11-23", amount: -10, name: "Palestra", description: "Palestra", category: "Tempo libero", isRecurring: true },
+  { id: "s5", date: "2026-11-30", amount: -10, name: "Palestra", description: "Palestra", category: "Tempo libero", isRecurring: true },
+  { id: "s6", date: "2026-12-07", amount: -10, name: "Palestra", description: "Palestra", category: "Tempo libero", isRecurring: true },
+  { id: "s7", date: "2026-12-14", amount: -10, name: "Palestra", description: "Palestra", category: "Tempo libero", isRecurring: true },
+  { id: "s8", date: "2026-12-01", amount: -50, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+];
+const subs19 = subscriptions(subTx, [], "2026-12-15");
+assert.equal(subs19.items.length, 2);
+const nf19 = subs19.items.find(x => x.name === "Netflix");
+assert.equal(nf19.cadence, "mensile");
+assert.equal(nf19.lastDate, "2026-12-12");
+assert.equal(nf19.nextDate, "2027-01-12");
+assert.equal(Math.round(nf19.monthlyEquivalent * 100), 1299);
+const gym19 = subs19.items.find(x => x.name === "Palestra");
+assert.equal(gym19.cadence, "settimanale");
+assert.equal(gym19.nextDate, "2026-12-21");
+assert.equal(Math.round(gym19.monthlyEquivalent * 100), Math.round(10 * 52 / 12 * 100));
+assert.equal(subs19.items[0].name, "Palestra"); // ordinati per prossimo rinnovo
+assert.equal(Math.round(subs19.totalMonthly * 100), Math.round((12.99 + 10 * 52 / 12) * 100));
+assert.equal(Math.round(subs19.totalAnnual * 100), Math.round(subs19.totalMonthly * 12 * 100));
+assert.equal(subs19.totaleMensile, subs19.totalMonthly);
+// Ricorrente-entita attiva non rappresentata: entra con prossimo addebito dal giorno del mese; quella gia rappresentata no.
+const subsRec = subscriptions(subTx, [
+  { id: "r1", nome: "Affitto", categoria: "Casa", amount: -600, giorno: 20, accountId: "default", attiva: true },
+  { id: "r2", nome: "Netflix", categoria: "Tempo libero", amount: -12.99, giorno: 12, accountId: "default", attiva: true },
+  { id: "r3", nome: "Vecchio", categoria: "Casa", amount: -100, giorno: 5, accountId: "default", attiva: false },
+], "2026-12-15");
+assert.equal(subsRec.items.length, 3);
+const aff19 = subsRec.items.find(x => x.name === "Affitto");
+assert.equal(aff19.nextDate, "2026-12-20");
+assert.equal(aff19.cadence, "mensile");
+assert.equal(Math.round(subsRec.totalMonthly * 100), Math.round((600 + 12.99 + 10 * 52 / 12) * 100));
+console.log("ok subscriptions");
+
+// v0.19: previsione fine mese — saldo + ricorrenti residue - proiezione variabile.
+const fcTx = [
+  { id: "f0", date: "2026-11-01", amount: 1000, name: "Stipendio", description: "Stipendio", category: "Stipendio", accountId: "default" },
+  { id: "f1", date: "2026-12-02", amount: -150, name: "Conad", description: "Conad", category: "Alimentari e supermercati", accountId: "default" },
+  { id: "f2", date: "2026-12-05", amount: -150, name: "Conad", description: "Conad", category: "Alimentari e supermercati", accountId: "default" },
+  { id: "f3", date: "2026-10-12", amount: -12.99, name: "Netflix", description: "Netflix", category: "Tempo libero", isRecurring: true, accountId: "default" },
+  { id: "f4", date: "2026-11-12", amount: -12.99, name: "Netflix", description: "Netflix", category: "Tempo libero", isRecurring: true, accountId: "default" },
+  { id: "f5", date: "2026-12-12", amount: -12.99, name: "Netflix", description: "Netflix", category: "Tempo libero", isRecurring: true, accountId: "default" },
+];
+const fcRecs = [
+  { id: "fr1", nome: "Affitto", categoria: "Casa", amount: -600, giorno: 20, accountId: "default", attiva: true },
+  { id: "fr2", nome: "Stipendio Acme", categoria: "Stipendio", amount: 1000, giorno: 27, accountId: "default", attiva: true },
+];
+const fc = forecastMonthEnd(fcTx, fcRecs, "2026-12-15", [{ id: "default", name: "Conto", initialBalance: 0 }]);
+assert.equal(Math.round(fc.balance * 100), Math.round((1000 - 300 - 38.97) * 100));
+assert.equal(fc.expectedOut, 600); // affitto non ancora pagato; Netflix gia addebitato il 12, prossimo a gennaio
+assert.equal(fc.expectedIncome, 1000);
+assert.equal(fc.daysRemaining, 16);
+assert.equal(Math.round(fc.dailyAvg * 100), 2000); // 300 euro variabili in 15 giorni
+assert.equal(Math.round(fc.projectedVariable * 100), 32000);
+assert.equal(Math.round(fc.forecast * 100), Math.round((fc.balance + 1000 - 600 - 320) * 100));
+assert.equal(Math.round(fc.safeToSpend * 100), Math.round((-312.99 + 1000 - 600) * 100)); // v0.26.1: netto del ciclo + attese - dovute
+assert.equal(Math.round(fc.dailyQuota * 100), Math.round(fc.safeToSpend / 16 * 100));
+assert.equal(fc.saldoPrevisto, fc.forecast);
+console.log("ok forecast");
+
+// v0.26.1 regressione (segnalata il 17/12/2026): il saldo include i cicli
+// precedenti, il "puoi spendere ancora" no: solo il netto del ciclo.
+const fcOld = forecastMonthEnd([
+  { id: "o1", date: "2026-11-05", amount: 5000, name: "Stipendio", description: "Stipendio", category: "Stipendio", accountId: "default" },
+  { id: "o2", date: "2026-12-02", amount: 100, name: "Vendita", description: "Vendita", category: "Altro", accountId: "default" },
+  { id: "o3", date: "2026-12-03", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati", accountId: "default" },
+], [], "2026-12-15", [{ id: "default", name: "Conto", initialBalance: 0 }]);
+assert.equal(Math.round(fcOld.balance * 100), 507000);
+assert.equal(Math.round(fcOld.safeToSpend * 100), 7000);
+console.log("ok safeToSpend ciclo");
+
+// v0.19: medie per categoria — media mensile netta, rimborsi a scalare.
+const avgTx = [
+  { date: "2026-12-03", amount: -120, name: "Conad", category: "Alimentari e supermercati" },
+  { date: "2026-11-03", amount: -60, name: "Conad", category: "Alimentari e supermercati" },
+  { date: "2026-12-04", amount: -200, name: "Shopping vario", category: "Shopping" },
+  { date: "2026-12-10", amount: 20, name: "Rimborso negozio", category: "Shopping" },
+  { date: "2026-06-03", amount: -999, name: "Conad vecchio", category: "Alimentari e supermercati" },
+];
+const avgs = categoryAverages(avgTx, "2026-12", 6);
+assert.equal(avgs["Alimentari e supermercati"], 30); // (120+60)/6, il movimento di giugno e fuori finestra
+assert.equal(avgs["Shopping"], 30); // (200-20 di rimborso)/6
+assert.equal(categoryAverages(avgTx, "2026-12", 3)["Alimentari e supermercati"], 60);
+console.log("ok category-averages");
+
+// v0.20: avvisi automatici — rinnovo entro 7 giorni presente, a 10 giorni assente.
+import { smartAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter, normalizeSavedFilters } from "../app/js/logic.js";
+const recAffitto = [{ id: "a1", nome: "Affitto", categoria: "Casa", amount: -600, giorno: 20, accountId: "default", attiva: true }];
+const alRenew = smartAlerts([], recAffitto, [], "2026-12-15");
+assert.equal(alRenew.length, 1);
+assert.equal(alRenew[0].type, "renewal");
+assert.equal(alRenew[0].name, "Affitto");
+assert.equal(alRenew[0].date, "2026-12-20");
+assert.equal(alRenew[0].amount, -600);
+assert.equal(alRenew[0].days, 5);
+const recLontano = [{ id: "a2", nome: "Affitto", categoria: "Casa", amount: -600, giorno: 25, accountId: "default", attiva: true }];
+assert.equal(smartAlerts([], recLontano, [], "2026-12-15").filter(a => a.type === "renewal").length, 0); // 10 giorni: fuori finestra
+// Confine: esattamente 7 giorni entra, 8 no.
+const rec7 = [{ id: "a3", nome: "Affitto", categoria: "Casa", amount: -600, giorno: 22, accountId: "default", attiva: true }];
+assert.equal(smartAlerts([], rec7, [], "2026-12-15").filter(a => a.type === "renewal").length, 1);
+const rec8 = [{ id: "a4", nome: "Affitto", categoria: "Casa", amount: -600, giorno: 23, accountId: "default", attiva: true }];
+assert.equal(smartAlerts([], rec8, [], "2026-12-15").filter(a => a.type === "renewal").length, 0);
+console.log("ok smart-alerts-renewal");
+
+// v0.20: movimento insolito (oltre il doppio della media categoria e oltre 50 euro, ultimi 30 giorni) e movimento grande.
+const unTx = [
+  { id: "u0", date: "2026-09-10", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+  { id: "u1", date: "2026-10-10", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+  { id: "u2", date: "2026-11-10", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+  { id: "u3", date: "2026-12-10", amount: -80, name: "Conad maxi", description: "Conad maxi", category: "Alimentari e supermercati" },
+  { id: "u4", date: "2026-12-11", amount: -40, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+  { id: "u5", date: "2026-09-05", amount: -200, name: "Enel", description: "Enel", category: "Casa" },
+  { id: "u6", date: "2026-10-05", amount: -200, name: "Enel", description: "Enel", category: "Casa" },
+  { id: "u7", date: "2026-11-05", amount: -200, name: "Enel", description: "Enel", category: "Casa" },
+  { id: "u8", date: "2026-12-09", amount: -120, name: "Enel", description: "Enel", category: "Casa" },
+  { id: "u9", date: "2026-06-20", amount: -90, name: "Conad vecchio", description: "Conad vecchio", category: "Alimentari e supermercati" },
+];
+const alUn = smartAlerts(unTx, [], [], "2026-12-15");
+const unusual = alUn.filter(a => a.type === "unusual");
+assert.equal(unusual.length, 1);
+assert.equal(unusual[0].id, "u3"); // 80 > 2 * media Alimentari e supermercati e > 50, entro 30 giorni
+assert.equal(alUn.some(a => a.id === "u4"), false); // 40 euro: sotto la soglia assoluta di 50
+assert.equal(alUn.some(a => a.id === "u8"), false); // 120 ma sotto il doppio della media Casa
+assert.equal(alUn.some(a => a.id === "u9"), false); // fuori dalla finestra di 30 giorni
+const largeTx = [
+  { id: "g1", date: "2026-12-12", amount: -600, name: "TV nuova", description: "TV nuova", category: "Elettronica" },
+  { id: "g2", date: "2026-12-12", amount: -700, name: "Affitto", description: "Affitto", category: "Casa", isRecurring: true },
+  { id: "g3", date: "2026-12-12", amount: -499, name: "Telefono", description: "Telefono", category: "Elettronica" },
+  { id: "g4", date: "2026-11-01", amount: -900, name: "Vecchio acquisto", description: "Vecchio acquisto", category: "Elettronica" },
+];
+const alLarge = smartAlerts(largeTx, [], [], "2026-12-15");
+const large = alLarge.filter(a => a.type === "large");
+assert.equal(large.length, 1);
+assert.equal(large[0].id, "g1"); // >= 500, ultimi 30 giorni, non ricorrente
+assert.equal(alLarge.some(a => a.id === "g2"), false); // ricorrente: niente avviso grande
+assert.equal(alLarge.some(a => a.id === "g3"), false); // 499 < 500
+assert.equal(alLarge.some(a => a.id === "g4"), false); // fuori dai 30 giorni
+assert.deepEqual(smartAlerts([], [], [], "2026-12-15"), []);
+console.log("ok smart-alerts-amounts");
+
+// v0.20: categorizzazione in blocco — solo i selezionati, catManual impostato, altri intatti, input non mutato.
+const bulkTx = [
+  { id: "b1", date: "2026-12-01", amount: -10, name: "A", category: "Altro" },
+  { id: "b2", date: "2026-12-02", amount: -20, name: "B", category: "Altro" },
+  { id: "b3", date: "2026-12-03", amount: -30, name: "C", category: "Alimentari e supermercati" },
+];
+const bulkOut = bulkSetCategory(bulkTx, ["b1", "b3"], "Shopping");
+assert.equal(bulkOut[0].category, "Shopping");
+assert.equal(bulkOut[0].catManual, true);
+assert.equal(bulkOut[2].category, "Shopping");
+assert.equal(bulkOut[2].catManual, true);
+assert.equal(bulkOut[1], bulkTx[1]); // non selezionato: stesso oggetto, intatto
+assert.equal(bulkTx[0].category, "Altro"); // input non mutato
+assert.equal(bulkTx[0].catManual, undefined);
+assert.deepEqual(bulkSetCategory(bulkTx, [], "Shopping").map(t => t.category), ["Altro", "Altro", "Alimentari e supermercati"]);
+const seenOut = bulkMarkSeen([{ id: "s1", seen: false }, { id: "s2", seen: false }], ["s2"]);
+assert.deepEqual(seenOut.map(t => t.seen), [false, true]);
+console.log("ok bulk-category");
+
+// v0.20: filtro salvato — round-trip di serializzazione e applicazione in filterTx identica all'originale.
+const fOrig = { q: "conad", type: "expense", category: "Alimentari e supermercati", tag: "casa", starred: true, unseen: false };
+const fSaved = serializeFilter(fOrig);
+const fRound = deserializeFilter(JSON.parse(JSON.stringify(fSaved)));
+assert.deepEqual(fRound, { q: "conad", type: "expense", category: "Alimentari e supermercati", tag: "casa", accountId: "", starred: true, unseen: false });
+assert.deepEqual(deserializeFilter(JSON.stringify(fSaved)), fRound); // anche da stringa JSON
+const fList = [
+  { id: "f1", date: "2026-03-02", amount: -20, name: "Conad", description: "CONAD", category: "Alimentari e supermercati", tags: ["casa"], starred: true },
+  { id: "f2", date: "2026-03-03", amount: -25, name: "Conad", description: "CONAD", category: "Alimentari e supermercati", tags: ["casa"], starred: false },
+  { id: "f3", date: "2026-03-04", amount: -20, name: "Conad", description: "CONAD", category: "Shopping", tags: ["casa"], starred: true },
+  { id: "f4", date: "2026-03-05", amount: 900, name: "Conad stipendio", description: "CONAD", category: "Alimentari e supermercati", tags: ["casa"], starred: true },
+];
+assert.deepEqual(filterTx(fList, fRound).map(t => t.id), filterTx(fList, fOrig).map(t => t.id));
+assert.deepEqual(filterTx(fList, fRound).map(t => t.id), ["f1"]);
+assert.deepEqual(deserializeFilter("non-json"), serializeFilter({}));
+assert.deepEqual(normalizeSavedFilters([{ id: "x", name: " Solo spese casa ", filter: fSaved }, { name: "" }, null]).map(x => [x.id, x.name]), [["x", "Solo spese casa"]]);
+assert.deepEqual(normalizeSavedFilters("nope"), []);
+console.log("ok saved-filters");
+
+// v0.21: trasferimenti accoppiati tra conti — coppia collegata, saldi per
+// conto e totale invariato, esclusione dalle statistiche, cancellazione accoppiata.
+import { makeTransferPair, removeTxWithPeer, transferPeerOf, goalProgress, applyGoalContribution, normalizeGoal, normalizeRecurrent } from "../app/js/logic.js";
+{
+  let n = 0; const gen = () => "tp" + (++n);
+  const pair = makeTransferPair({ date: "2026-12-10", amount: 250, name: "Giroconto", fromAccountId: "a1", toAccountId: "a2" }, gen);
+  assert.equal(pair.length, 2);
+  assert.deepEqual(pair.map(x => x.amount), [-250, 250]);
+  assert.equal(pair[0].type, "transfer"); assert.equal(pair[1].type, "transfer");
+  assert.ok(pair[0].transferId); assert.equal(pair[0].transferId, pair[1].transferId);
+  assert.equal(pair[0].transferPeer, pair[1].id); assert.equal(pair[1].transferPeer, pair[0].id);
+  assert.equal(pair[0].date, pair[1].date);
+  assert.equal(transferPeerOf(pair, pair[0]).id, pair[1].id);
+  assert.equal(normalizeTx(pair[0]).transferId, pair[0].transferId);
+  const accs21 = [{ id: "a1", name: "A", initialBalance: 1000 }, { id: "a2", name: "B", initialBalance: 100 }];
+  assert.equal(accountBalance(accs21[0], pair), 750);
+  assert.equal(accountBalance(accs21[1], pair), 350);
+  assert.equal(totalBalance(accs21, pair), 1100); // totale invariato
+  assert.ok(pair.every(t => isExcluded(t)));
+  assert.equal(dayTotal(pair), null); // fuori dalle statistiche
+  assert.deepEqual(trendSeries(pair, "2026-12", 1).map(x => [x.earned, x.spent]), [[0, 0]]);
+  assert.equal(makeTransferPair({ date: "2026-12-10", amount: 10, fromAccountId: "a1", toAccountId: "a1" }, gen), null);
+  const withSingle = [...pair, { id: "single1", date: "2026-12-01", amount: -40, name: "Vecchio giroconto", type: "transfer", accountId: "a1" }];
+  assert.deepEqual(removeTxWithPeer(withSingle, pair[0].id).map(t => t.id), ["single1"]); // gemello cancellato insieme
+  assert.deepEqual(removeTxWithPeer(withSingle, "single1").map(t => t.id), pair.map(t => t.id)); // singolo preesistente: solo lui
+  console.log("ok transfer-pair");
+}
+
+// v0.21: obiettivi nominativi — progresso, contributi, residuo, target 0.
+{
+  const g = { id: "g1", nome: "Viaggio", target: 1000, saved: 250, createdAt: "2026-12-01" };
+  const pr = goalProgress(g);
+  assert.equal(pr.pct, 25); assert.equal(pr.remaining, 750); assert.equal(pr.residuo, 750); assert.equal(pr.complete, false);
+  assert.equal(goalProgress({ target: 100, saved: 150 }).pct, 100);
+  assert.equal(goalProgress({ target: 100, saved: 150 }).remaining, 0);
+  assert.equal(goalProgress({ target: 100, saved: 150 }).complete, true);
+  const zero = goalProgress({ target: 0, saved: 0 });
+  assert.equal(zero.pct, 0); assert.equal(zero.remaining, 0); // niente divisioni per zero
+  assert.equal(applyGoalContribution(g, 100).saved, 350);
+  assert.equal(applyGoalContribution(g, -50).saved, 200);
+  assert.equal(applyGoalContribution(g, -9999).saved, 0); // mai sotto zero
+  assert.equal(g.saved, 250); // input non mutato
+  assert.deepEqual(normalizeGoal({ nome: "X" }), { id: "", nome: "X", target: 0, saved: 0, createdAt: "" });
+  console.log("ok goals");
+}
+
+// v0.21: ricorrenti una-tantum — stato nel mese giusto, matching movimento,
+// scaduta nel suo mese, mai nei mesi successivi; subscriptions e forecast.
+{
+  const once = { id: "o1", nome: "Assicurazione", categoria: "Trasporti", amount: -300, giorno: 20, accountId: "default", attiva: true, cadence: "once", date: "2026-12-20" };
+  const stA = recurringStatus(once, [], "2026-12");
+  assert.equal(stA.paid, false); assert.equal(stA.applicable, true); assert.equal(stA.expectedDate, "2026-12-20"); assert.equal(stA.cadence, "once");
+  const payTx = [{ id: "p1", date: "2026-12-19", amount: -300.5, name: "Assicurazione", category: "Trasporti" }];
+  assert.equal(recurringStatus(once, payTx, "2026-12").paid, true); // stesso matching delle mensili (tolleranza 1 euro)
+  assert.equal(recurringStatus(once, payTx, "2026-12").tx.id, "p1");
+  assert.equal(recurringStatus(once, [], "2027-01").applicable, false); // non ricompare il mese dopo
+  assert.equal(recurringStatus(once, [], "2026-11").applicable, false); // ne' prima del suo mese
+  const old = { ...once, id: "o2", date: "2026-01-10" };
+  assert.equal(recurringStatus(old, [], "2026-01").overdue, true); // dopo la data, senza movimento: scaduta nel suo mese
+  // Migrazione: senza cadence vale monthly, comportamento invariato.
+  assert.equal(normalizeRecurrent({ nome: "Affitto" }).cadence, "monthly");
+  const stM = recurringStatus({ id: "m1", nome: "Affitto", categoria: "Casa", amount: -600, giorno: 5, attiva: true }, [], "2026-12");
+  assert.equal(stM.cadence, "monthly"); assert.equal(stM.applicable, true); assert.equal(stM.expectedDate, "2026-12-05");
+  // subscriptions: presente nel mese giusto, assente il mese dopo.
+  const subOnce = subscriptions([], [once], "2026-12-15");
+  const itOnce = subOnce.items.find(x => x.name === "Assicurazione");
+  assert.ok(itOnce); assert.equal(itOnce.nextDate, "2026-12-20"); assert.equal(itOnce.cadence, "una-tantum");
+  assert.equal(subscriptions([], [once], "2027-01-15").items.find(x => x.name === "Assicurazione"), undefined);
+  // forecast: conta nel mese della data, non nei successivi.
+  const fcOnce = forecastMonthEnd([], [once], "2026-12-15", [{ id: "default", name: "Conto", initialBalance: 1000 }]);
+  assert.equal(fcOnce.expectedOut, 300);
+  const fcNext = forecastMonthEnd([], [once], "2027-01-15", [{ id: "default", name: "Conto", initialBalance: 1000 }]);
+  assert.equal(fcNext.expectedOut, 0);
+  const fcPaid = forecastMonthEnd(payTx, [once], "2026-12-15", [{ id: "default", name: "Conto", initialBalance: 1000 }]);
+  assert.equal(fcPaid.expectedOut, 0); // gia pagata: non si conta due volte
+  console.log("ok recurrent-once");
+}
+
+// v0.22: ciclo stipendio (10 → 9), budget dagli accrediti del datore
+// di lavoro, percentuali sul budget, previsione a fine ciclo.
+import { CYCLE_START_DAY, cycleRange, isEmployerCredit, cycleBudget, budgetShare } from '../app/js/logic.js';
+assert.equal(CYCLE_START_DAY, 10);
+assert.equal(periodOf('2026-12-09', CYCLE_START_DAY), '2026-11'); // prima dello stipendio: ciclo precedente
+assert.equal(periodOf('2026-12-10', CYCLE_START_DAY), '2026-12'); // giorno dello stipendio: ciclo nuovo
+assert.equal(periodOf('2027-01-09', CYCLE_START_DAY), '2026-12'); // ultimo giorno del ciclo
+assert.equal(periodOf('2027-01-10', CYCLE_START_DAY), '2027-01');
+assert.deepEqual(cycleRange('2026-12', 10), { start: '2026-12-10', end: '2027-01-09' });
+assert.deepEqual(cycleRange('2026-12', 1), { start: '2026-12-01', end: '2026-12-31' });
+assert.deepEqual(cycleRange('2026-02', 10), { start: '2026-02-10', end: '2026-03-09' });
+console.log('ok cycle-range');
+
+// Riconoscimento del pagatore su descrizioni realistiche del feed bancario.
+const NOMINA_ACME = 'ABONO DE NOMINA POR TRANSFERENCIA // INGRESO POR NÓMINA O PENSIÓN // ACME S P A ROSSI MARIO ACME S P A';
+const salaryDec = { id: 'u1', date: '2026-12-10', amount: 1416, name: 'Stipendio · Acme', description: NOMINA_ACME, category: 'Stipendio' };
+assert.equal(isEmployerCredit(salaryDec, 'acme'), true);
+assert.equal(isEmployerCredit(salaryDec), false); // nessun pagatore predefinito: va configurato
+assert.equal(isEmployerCredit({ ...salaryDec, name: 'Movimento' }, 'acme'), true); // basta la descrizione grezza
+assert.equal(isEmployerCredit({ ...salaryDec, name: 'Accredito', description: 'BONIFICO // ACME SPA' }, 'acme'), true);
+assert.equal(isEmployerCredit({ id: 'u2', date: '2026-12-12', amount: -59.99, name: 'Acme', description: 'PAGO CON TARJETA EN ELECTR // ACME MILANO IT', category: 'Shopping' }, 'acme'), false); // acquisto dal datore: è un'uscita, non stipendio
+assert.equal(isEmployerCredit({ id: 'u3', date: '2026-12-11', amount: 45.74, name: 'Cashback', description: 'CASHBACK // CASHBACK', category: 'Altre entrate' }, 'acme'), false);
+assert.equal(isEmployerCredit({ ...salaryDec, type: 'transfer' }, 'acme'), false);
+console.log('ok employer-credit');
+
+// Budget del ciclo: confini 10–9, accredito extra a metà ciclo (tredicesima) dentro, stipendi fuori ciclo fuori.
+const budgetTx = [
+  { id: 'b0', date: '2026-12-09', amount: 1400, name: 'Stipendio · Acme', description: NOMINA_ACME, category: 'Stipendio' },
+  salaryDec,
+  { id: 'b2', date: '2026-12-17', amount: 1250, name: 'Stipendio · Acme', description: NOMINA_ACME, category: 'Stipendio' },
+  { id: 'b3', date: '2027-01-09', amount: 100, name: 'Stipendio · Acme', description: NOMINA_ACME, category: 'Stipendio' },
+  { id: 'b4', date: '2027-01-10', amount: 1500, name: 'Stipendio · Acme', description: NOMINA_ACME, category: 'Stipendio' },
+  { id: 'b5', date: '2026-12-20', amount: -50, name: 'Conad', description: 'Conad', category: 'Alimentari e supermercati' },
+];
+assert.equal(cycleBudget(budgetTx, '2026-12', {}, CYCLE_START_DAY, 'acme'), 1416 + 1250 + 100);
+assert.equal(cycleBudget(budgetTx, '2026-11', {}, CYCLE_START_DAY, 'acme'), 1400);
+assert.equal(cycleBudget(budgetTx, '2027-01', {}, CYCLE_START_DAY, 'acme'), 1500);
+assert.equal(cycleBudget([], '2026-12'), 0);
+assert.equal(cycleBudget(budgetTx, '2026-12'), 0); // senza pagatore configurato: nessun budget
+assert.equal(budgetShare(354, 1416), 25);
+assert.equal(budgetShare(0, 1416), 0);
+assert.equal(budgetShare(10, 0), null);
+console.log('ok cycle-budget');
+
+// Totali Necessità/Desideri e drill-down categoria seguono la stessa finestra del ciclo.
+const cycTx = [
+  { id: 'c1', date: '2026-12-09', amount: -30, name: 'Conad', description: 'Conad', category: 'Alimentari e supermercati' },
+  { id: 'c2', date: '2026-12-10', amount: -40, name: 'Conad', description: 'Conad', category: 'Alimentari e supermercati' },
+  { id: 'c3', date: '2027-01-09', amount: -10, name: 'Conad', description: 'Conad', category: 'Alimentari e supermercati' },
+  salaryDec,
+];
+const ndCyc = monthLabelTotals(cycTx, '2026-12', {}, CYCLE_START_DAY);
+assert.equal(ndCyc.labels.necessita, 50); // 40 + 10: il movimento del 9 dicembre è del ciclo prima
+assert.equal(ndCyc.income, 1416);
+assert.deepEqual(sectionMovements(cycTx, '2026-12', { category: 'Alimentari e supermercati' }, {}, CYCLE_START_DAY).map(t => t.id), ['c2', 'c3']);
+console.log('ok cycle-totals');
+
+// Previsione a fine ciclo (startDay 10): orizzonte al 9 gennaio, ricorrenti attese dentro la finestra.
+const fcCycle = forecastMonthEnd(fcTx, fcRecs, '2026-12-20', [{ id: 'default', name: 'Conto', initialBalance: 0 }], {}, CYCLE_START_DAY);
+assert.equal(fcCycle.cycleStart, '2026-12-10');
+assert.equal(fcCycle.cycleEnd, '2027-01-09');
+assert.equal(fcCycle.daysRemaining, 20); // dal 20 dicembre al 9 gennaio
+assert.equal(fcCycle.expectedOut, 600); // affitto giorno 20 non ancora pagato
+assert.equal(fcCycle.expectedIncome, 1000); // stipendio ricorrente giorno 27 atteso il 27 dicembre
+console.log('ok forecast-cycle');
+
+// v0.25: categorie — set completo di 14 categorie, colori tutti
+// distinti, icone presenti, mappa di migrazione completa sulle nuove.
+import { CATEGORY_MIGRATION_V25 } from '../app/js/categorize.js';
+const CATS_V25 = ['Stipendio', 'Altre entrate', 'Alimentari e supermercati', 'Ristoranti e bar', 'Shopping', 'Tempo libero', 'Casa', 'Bollette e utenze', 'Trasporti', 'Salute e benessere', 'Viaggi', 'Educazione e formazione', 'Contanti e servizi bancari', 'Altro'];
+assert.deepEqual(Object.keys(CATEGORIES), CATS_V25);
+assert.equal(new Set(CATS_V25.map(c => CATEGORIES[c].color)).size, CATS_V25.length);
+for (const c of CATS_V25) { assert.ok(CATEGORIES[c].icon && CATEGORIES[c].sub, c); }
+for (const [oldName, newName] of Object.entries(CATEGORY_MIGRATION_V25)) {
+  assert.ok(CATEGORIES[newName], newName);
+  assert.equal(migrateCategoryName(oldName), newName);
+}
+assert.equal(migrateCategoryName('Casa'), 'Casa'); // invariata
+assert.equal(migrateCategoryName('Trasporti'), 'Trasporti'); // invariata
+assert.equal(categorize({ name: 'Booking.com', description: 'Booking.com hotel', amount: -120 }), 'Viaggi');
+assert.equal(categorize({ name: 'Farmacia', description: 'Farmacia comunale', amount: -10 }), 'Salute e benessere');
+assert.equal(categorize({ name: 'Prelievo', description: 'Prelievo bancomat', amount: -100 }), 'Contanti e servizi bancari');
+assert.equal(categorize({ name: 'Netflix', description: 'Netflix', amount: -12.99 }), 'Tempo libero');
+assert.equal(labelForCategory('Viaggi'), 'desideri');
+assert.equal(labelForCategory('Educazione e formazione'), 'necessita');
+assert.equal(labelForCategory('Altre entrate'), null);
+console.log('ok bank-categories');

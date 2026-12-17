@@ -10,6 +10,17 @@ export const isTransfer = t => t && t.type === 'transfer';
 // Continua comunque a contare nel saldo del conto.
 export const isExcluded = t => Boolean(t && (isTransfer(t) || t.excludeFromStats));
 
+// Rimborso: movimento in entrata (positivo, non escluso) la cui categoria ha
+// un'etichetta (Necessità/Desideri). Nelle statistiche di spesa NON conta
+// come entrata: scala dal totale speso della sua etichetta/categoria
+// (es. 200 € di Desideri e rimborso da 20 € → totale Desideri 180 €).
+// Resta un'entrata per il saldo del conto: accountBalance non lo tratta
+// in modo speciale.
+export function isRefund(t, overrides = {}) {
+  if (!t || isExcluded(t) || (Number(t.amount) || 0) <= 0) return false;
+  return Boolean(labelForCategory(t.category, migrateLabelOverrides(overrides)));
+}
+
 // Normalizza i campi del movimento introdotti in PR 2 mantenendo compatibilità coi dati preesistenti.
 export function normalizeTx(t, fallbackCurrency = 'EUR') {
   return {
@@ -21,14 +32,18 @@ export function normalizeTx(t, fallbackCurrency = 'EUR') {
     excludeFromStats: Boolean(t?.excludeFromStats),
     seen: t?.seen !== false,
     isRecurring: Boolean(t?.isRecurring),
+    catManual: Boolean(t?.catManual),
+    recManual: Boolean(t?.recManual),
+    transferId: t?.transferId ? String(t.transferId) : '',
+    transferPeer: t?.transferPeer ? String(t.transferPeer) : '',
   };
 }
 
-// Formattazione importo in lista/dettaglio: uscite con − (U+2212), entrate senza segno +.
+// Formattazione importo in lista/dettaglio: uscite con − (U+2212), entrate con +.
 export function formatListAmount(n, d = 2) {
   const v = Number(n) || 0;
   const abs = Math.abs(v).toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: 'always' });
-  return `${v < 0 ? '−' : ''}${abs}€`;
+  return `${v < 0 ? '−' : v > 0 ? '+' : ''}${abs}€`;
 }
 
 // Totale contabile di un giorno in Dashboard: somma i soli movimenti non esclusi dalle statistiche.
@@ -70,6 +85,105 @@ export function accountBalance(account, txs) {
 
 export const totalBalance = (accounts, txs) => (accounts || []).reduce((s, a) => s + accountBalance(a, txs), 0);
 
+/* ---------- v0.21: trasferimenti accoppiati tra conti ---------- */
+// Coppia di movimenti collegati per un trasferimento tra due conti:
+// uscita (-X) dal conto origine ed entrata (+X) sul conto destinazione,
+// stesso importo assoluto, stessa data, type 'transfer' (quindi esclusi
+// dalle statistiche via isTransfer/isExcluded, ma conteggiati nei saldi
+// per conto: origine -X, destinazione +X, totale invariato). I due
+// movimenti condividono transferId e ognuno punta al gemello con
+// transferPeer. idGen e' iniettabile per i test; in app passa crypto.randomUUID.
+export function makeTransferPair(input = {}, idGen) {
+  const gen = typeof idGen === 'function' ? idGen : (input.idGen || null);
+  let seq = 0;
+  const nid = () => gen ? String(gen()) : `transfer-${Date.now()}-${++seq}`;
+  const fromId = input.fromAccountId || input.accountId || '';
+  const toId = input.toAccountId || input.destAccountId || input.toId || '';
+  const abs = Math.abs(Number(input.amount) || 0);
+  if (!fromId || !toId || fromId === toId || !(abs > 0)) return null;
+  const transferId = input.transferId ? String(input.transferId) : nid();
+  const outId = nid(), inId = nid();
+  const base = {
+    date: String(input.date || new Date().toISOString().slice(0, 10)),
+    name: String(input.name || 'Trasferimento'),
+    description: String(input.description || input.name || 'Trasferimento'),
+    category: input.category || 'Contanti e servizi bancari',
+    currency: String(input.currency || 'EUR'),
+    tags: Array.isArray(input.tags) ? [...input.tags] : [],
+    note: String(input.note || ''),
+    type: 'transfer',
+    transferId,
+    seen: true,
+    catManual: true,
+  };
+  const out = normalizeTx({ ...base, id: outId, key: 'manual-' + outId, amount: -abs, accountId: fromId, transferPeer: inId }, base.currency);
+  const inn = normalizeTx({ ...base, id: inId, key: 'manual-' + inId, amount: abs, accountId: toId, transferPeer: outId }, base.currency);
+  return [out, inn];
+}
+
+// Rimozione accoppiata (pura): cancellare un gemello cancella anche
+// l'altro (stesso transferId o transferPeer). Un trasferimento singolo
+// preesistente (senza transferId) si cancella da solo, come prima.
+export function removeTxWithPeer(txs, id) {
+  const list = txs || [];
+  const t = list.find(x => x && x.id === id);
+  if (!t) return [...list];
+  if (!t.transferId && !t.transferPeer) return list.filter(x => x.id !== id);
+  return list.filter(x => x && x.id !== id
+    && !(t.transferId && x.transferId === t.transferId)
+    && !(t.transferPeer && x.id === t.transferPeer)
+    && !(x.transferPeer && x.transferPeer === id));
+}
+export const deleteTxPair = removeTxWithPeer;
+
+// Gemello di un movimento accoppiato, o null per i singoli.
+export function transferPeerOf(txs, t) {
+  if (!t) return null;
+  return (txs || []).find(x => x && x.id !== t.id
+    && ((t.transferPeer && x.id === t.transferPeer) || (t.transferId && x.transferId === t.transferId))) || null;
+}
+
+/* ---------- v0.21: obiettivi di risparmio nominativi ---------- */
+// Entita' autonoma {id, nome, target, saved, createdAt}: i contributi
+// manuali aggiornano solo saved, NON sono movimenti (non toccano conti
+// ne' statistiche).
+export function normalizeGoal(g = {}) {
+  return {
+    id: String(g.id || ''),
+    nome: String(g.nome || g.name || 'Obiettivo'),
+    target: Math.max(0, Number(g.target) || 0),
+    saved: Math.max(0, Number(g.saved) || 0),
+    createdAt: String(g.createdAt || ''),
+  };
+}
+
+// Progresso (puro): percentuale e residuo. Target 0 -> pct 0 e residuo 0
+// (niente divisioni per zero); pct non supera 100.
+export function goalProgress(goal) {
+  const g = normalizeGoal(goal || {});
+  const remaining = Math.max(0, g.target - g.saved);
+  const pct = g.target > 0 ? Math.min(100, Math.max(0, g.saved / g.target * 100)) : 0;
+  return { pct, percent: pct, saved: g.saved, target: g.target, remaining, residuo: remaining, complete: g.target > 0 && g.saved >= g.target };
+}
+
+// Contributo manuale (puro): delta positivo aggiunge, negativo toglie;
+// saved non scende sotto zero.
+export function applyGoalContribution(goal, delta) {
+  const g = normalizeGoal(goal || {});
+  return { ...g, saved: Math.max(0, g.saved + (Number(delta) || 0)) };
+}
+export const goalContribution = applyGoalContribution;
+
+/* ---------- v0.21: cadenza ricorrenti (mensile / una-tantum) ---------- */
+// Migrazione implicita: senza cadence una ricorrente vale 'monthly'.
+// Una 'once' ha date 'YYYY-MM-DD' ed e' prevista solo in quel mese.
+export function normalizeRecurrent(rec = {}) {
+  const cadence = rec?.cadence === 'once' ? 'once' : 'monthly';
+  return { ...rec, cadence, date: cadence === 'once' ? String(rec?.date || '') : (rec?.date ? String(rec.date) : null) };
+}
+export const recurrentCadence = rec => (rec?.cadence === 'once' ? 'once' : 'monthly');
+
+
 // Mese "contabile" di una data: con startDay > 1 (es. giorno dello stipendio)
 // i giorni prima di startDay appartengono al periodo del mese precedente.
 export function periodOf(date, startDay = 1) {
@@ -82,6 +196,66 @@ export function periodOf(date, startDay = 1) {
 export function shiftMonth(m, d) {
   const [y, mo] = m.split('-').map(Number);
   return new Date(y, mo - 1 + d, 15).toISOString().slice(0, 7);
+}
+
+/* ---------- v0.22: ciclo stipendio e budget dagli accrediti del datore ---------- */
+
+// Giorno di inizio del ciclo mensile: il giorno dello stipendio. Fisso nel
+// codice (nessuna impostazione): il ciclo va dal 10 del mese al 9 del mese
+// successivo e i totali ripartono a ogni stipendio, senza cancellare lo
+// storico (si sposta solo la finestra di aggregazione di periodOf).
+export const CYCLE_START_DAY = 10;
+
+// Pagatore dello stipendio: gli accrediti il cui nome o descrizione lo
+// contengono sono reddito da lavoro e compongono il budget del ciclo.
+// Nessun pagatore predefinito: l'app passa quello configurato dall'utente
+// nelle impostazioni (Account); vuoto = nessun budget automatico.
+export const SALARY_PAYER = '';
+
+// Date di inizio e fine (entrambe incluse) del ciclo identificato da una
+// chiave periodo di periodOf: con startDay 10 la chiave '2026-12' copre
+// 2026-12-10 → 2027-01-09; con startDay 1 è il mese solare.
+export function cycleRange(period, startDay = CYCLE_START_DAY) {
+  const sd = Math.min(28, Math.max(1, Number(startDay) || 1));
+  const pad = n => String(n).padStart(2, '0');
+  const start = `${period}-${pad(sd)}`;
+  const nextStart = `${shiftMonth(period, 1)}-${pad(sd)}`;
+  return { start, end: fmtDay(parseDay(nextStart) - 86400000) };
+}
+
+// Accredito del datore di lavoro: entrata effettiva (mai trasferimenti o
+// movimenti esclusi dalle statistiche) il cui nome pulito o descrizione
+// grezza contiene il pagatore. Le USCITE verso lo stesso nome (acquisti
+// in negozio) non contano: serve amount > 0.
+export function isEmployerCredit(t, payer = SALARY_PAYER) {
+  if (!t || isExcluded(t) || (Number(t.amount) || 0) <= 0) return false;
+  const p = String(payer || '').trim().toLowerCase();
+  if (!p) return false;
+  return `${t.name || ''} ${t.description || ''}`.toLowerCase().includes(p);
+}
+
+// Budget del ciclo: somma degli accrediti del datore nel periodo. Un
+// accredito extra a metà ciclo (tredicesima a dicembre, quattordicesima
+// a luglio) si somma agli altri e budget, percentuali e previsione si
+// ricalcolano da soli alla sincronizzazione successiva. I rimborsi
+// (entrate con etichetta) restano fuori, come dalle entrate di stats().
+export function cycleBudget(txs, period, overrides = {}, startDay = CYCLE_START_DAY, payer = SALARY_PAYER) {
+  let sum = 0;
+  for (const t of txs || []) {
+    if (!t || periodOf(t.date, startDay) !== period) continue;
+    if (!isEmployerCredit(t, payer) || isRefund(t, overrides)) continue;
+    sum += Number(t.amount) || 0;
+  }
+  return sum;
+}
+
+// Quota percentuale di un importo sul budget del ciclo: null se il budget
+// non c'è (nessun accredito del datore nel ciclo), così la UI non mostra
+// percentuali senza senso.
+export function budgetShare(amount, budget) {
+  const b = Number(budget) || 0;
+  if (!(b > 0)) return null;
+  return (Number(amount) || 0) / b * 100;
 }
 
 // Filtri della Dashboard: testo (nome/descrizione/categoria/tag/nota), tipo,
@@ -117,7 +291,7 @@ export function splitTx(t, partAmount, category, newId) {
   if (!part || part >= Math.abs(t.amount)) return null;
   const sign = t.amount < 0 ? -1 : 1;
   const first = { ...t, amount: sign * (Math.abs(t.amount) - part) };
-  const second = { ...t, id: newId, key: 'split-' + newId, amount: sign * part, category: category || t.category };
+  const second = { ...t, id: newId, key: 'split-' + newId, amount: sign * part, category: category || t.category, catManual: true };
   delete second.receipt;
   return [first, second];
 }
@@ -132,15 +306,18 @@ export function budgetStatus(spent, limit, alertPct = 80) {
 
 // Serie degli ultimi n mesi (incluso endMonth): entrate e uscite per mese,
 // trasferimenti interni e movimenti esclusi dalle statistiche ignorati.
-export function trendSeries(txs, endMonth, n = 6, startDay = 1) {
+// Totali netti: i rimborsi (isRefund) non contano come entrate e scalano
+// dalle uscite del mese.
+export function trendSeries(txs, endMonth, n = 6, startDay = 1, overrides = {}) {
   const out = [];
   for (let i = n - 1; i >= 0; i--) {
     const m = shiftMonth(endMonth, -i);
     const list = txs.filter(t => !isExcluded(t) && periodOf(t.date, startDay) === m);
+    const refunds = list.filter(t => isRefund(t, overrides)).reduce((s, t) => s + t.amount, 0);
     out.push({
       month: m,
-      earned: list.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0),
-      spent: list.filter(t => t.amount < 0).reduce((s, t) => s - t.amount, 0),
+      earned: list.filter(t => t.amount > 0 && !isRefund(t, overrides)).reduce((s, t) => s + t.amount, 0),
+      spent: list.filter(t => t.amount < 0).reduce((s, t) => s - t.amount, 0) - refunds,
     });
   }
   return out;
@@ -210,7 +387,7 @@ function merchantFromSegment(seg) {
   for (let k = Math.floor(toks.length / 2); k >= 1; k--) {
     if (toks.slice(0, k).join(' ') === toks.slice(toks.length - k).join(' ')) return toks.slice(0, k).join(' ');
   }
-  // Altrimenti il segmento chiude con "CITTA CC": "BLANCO PETROLI MODICA IT"
+  // Altrimenti il segmento chiude con "CITTA CC": "BLANCO PETROLI MILANO IT"
   if (toks.length > 2 && /^[A-Z]{2}$/.test(toks[toks.length - 1])) return toks.slice(0, toks.length - 2).join(' ');
   return toks.join(' ');
 }
@@ -227,6 +404,25 @@ const BANK_SECTORS = [
   [/COMERCIOS/, 'Negozio'],
 ];
 
+// Marchi noti: dalla descrizione grezza al nome pulito da mostrare in
+// lista (es. l'addebito SEPA di PayPal diventa semplicemente "PayPal").
+// eBay resta fuori di proposito: il suo addebito esce gia' leggibile
+// come "Addebito SEPA - eBay S.a.r.l." dall'estrazione esercente.
+const KNOWN_MERCHANTS = [
+  [/paypal/i, 'PayPal'],
+  [/netflix/i, 'Netflix'],
+  [/spotify/i, 'Spotify'],
+  [/amazon|amzn/i, 'Amazon'],
+  [/apple\.com\/bill|apple\.com/i, 'Apple'],
+  [/dazn/i, 'DAZN'],
+  [/disney/i, 'Disney+'],
+];
+
+function knownMerchant(s) {
+  for (const [re, name] of KNOWN_MERCHANTS) if (re.test(s)) return name;
+  return '';
+}
+
 function cleanBankMerchantName(desc) {
   const s = String(desc ?? '').replace(/\s+/g, ' ').trim();
   if (!s) return 'Movimento';
@@ -235,6 +431,8 @@ function cleanBankMerchantName(desc) {
   const tail = parts.length > 1 ? parts[parts.length - 1] : '';
 
   if (/PAGO CON TARJETA|CARGO POR COMPRA/.test(head)) {
+    const known = knownMerchant(s);
+    if (known) return known;
     const m = merchantFromSegment(tail);
     if (m) return titleCaseWords(m);
     for (const [re, label] of BANK_SECTORS) if (re.test(head)) return label;
@@ -254,6 +452,8 @@ function cleanBankMerchantName(desc) {
     return who ? 'Bonifico · ' + who : 'Bonifico';
   }
   if (/ADEUDO/.test(head)) {
+    const known = knownMerchant(s);
+    if (known) return known;
     const rest = tail.replace(/^N\s+\d+\s*/i, '');
     const m = merchantFromSegment(rest);
     return m ? 'Addebito SEPA · ' + titleCaseWords(m) : 'Addebito SEPA';
@@ -296,7 +496,7 @@ export function mergeBankTransactions(existingTxs, bankFeed, opts = {}) {
   const feedById = new Map((bankFeed || []).map(r => [String(r?.id ?? '').trim(), r]));
   const refreshed = base.map(t => {
     if (!t?.bankId || !feedById.has(t.bankId)) return t;
-    if (!/^(PAGO CON TARJETA|TRANSFERENCIAS|ABONO DE NOMINA|ADEUDO A SU CARGO|CARGO POR COMPRA|BONIFICACI|LIQUIDACION|CASHBACK)/i.test(String(t.name || ''))) return t;
+    if (!/^(PAGO CON TARJETA|TRANSFERENCIAS|ABONO DE NOMINA|ADEUDO A SU CARGO|Addebito SEPA|CARGO POR COMPRA|BONIFICACI|LIQUIDACION|CASHBACK)/i.test(String(t.name || ''))) return t;
     const name = cleanBankMerchantName(feedById.get(t.bankId)?.description || t.description || '');
     return name && name !== t.name ? { ...t, name } : t;
   });
@@ -325,25 +525,78 @@ export function shouldAutoSyncBank(lastSyncIso, nowMs = Date.now(), ttlMs = 6 * 
 
 /* ---------- PR 3: etichette, budget entità, ricorrenti ---------- */
 
-// Totali del mese divisi per etichetta (Obblighi/Necessità/Desideri), uscite
+// Migrazione etichette (semplificazione "Necessità & Desideri"): il vecchio
+// blocco "Obblighi" è confluito in "Necessità". Converte gli override salvati
+// dalle versioni precedenti: Obblighi → Necessità, Necessità → Necessità,
+// Desideri → Desideri, Nessuna (stringa vuota) invariata. Accetta sia le
+// chiavi interne ('obblighi', 'necessita', 'desideri') sia i nomi mostrati
+// a schermo; i valori sconosciuti vengono scartati.
+export function migrateLabelOverrides(overrides = {}) {
+  const map = {
+    obblighi: 'necessita', Obblighi: 'necessita',
+    necessita: 'necessita', 'Necessità': 'necessita',
+    desideri: 'desideri', Desideri: 'desideri',
+    '': '', Nessuna: '',
+  };
+  const out = {};
+  for (const [cat, v] of Object.entries(overrides || {})) {
+    if (Object.prototype.hasOwnProperty.call(map, v)) out[cat] = map[v];
+  }
+  return out;
+}
+
+// Totali del mese divisi per etichetta (Necessità/Desideri), uscite
 // senza etichetta a parte ed entrate: trasferimenti interni e movimenti
-// esclusi dalle statistiche restano fuori da tutto.
-// Identità: income = saved + obblighi + necessita + desideri + unlabeled.
+// esclusi dalle statistiche restano fuori da tutto. Gli override passati
+// vengono prima normalizzati con migrateLabelOverrides, così i dati
+// salvati dalle versioni precedenti (blocco "Obblighi") contano già
+// come Necessità anche senza una migrazione esplicita a monte.
+// Totali NETTI: un rimborso (entrata con etichetta) scala dal totale
+// della sua etichetta e dal totale speso, e non conta come entrata;
+// se i rimborsi superano la spesa l'etichetta va negativa (è un credito).
+// Identità: income = saved + necessita + desideri + unlabeled.
 export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
-  const labels = { obblighi: 0, necessita: 0, desideri: 0 };
+  const ov = migrateLabelOverrides(overrides);
+  const labels = { necessita: 0, desideri: 0 };
   let unlabeled = 0, income = 0, spent = 0;
   for (const t of txs || []) {
     if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) continue;
     const a = Number(t.amount) || 0;
-    if (a > 0) income += a;
-    else if (a < 0) {
+    if (a < 0) {
       spent += -a;
-      const l = labelForCategory(t.category, overrides);
+      const l = labelForCategory(t.category, ov);
       if (l && labels[l] !== undefined) labels[l] += -a;
       else unlabeled += -a;
+    } else if (a > 0) {
+      const l = labelForCategory(t.category, ov);
+      if (l && labels[l] !== undefined) { labels[l] -= a; spent -= a; }
+      else income += a;
     }
   }
   return { labels, unlabeled, income, spent, saved: income - spent };
+}
+
+// Movimenti che compongono un totale del mese (drill-down): dalle sezioni
+// Necessità & Desideri di Pianificazione e dalle righe categoria di
+// Panoramica. sel.label: 'necessita' | 'desideri' | null (senza etichetta);
+// sel.category: nome della categoria. Per etichette e categorie compongono
+// il totale netto sia le uscite sia i rimborsi (entrate con quella
+// etichetta, o con quella categoria se hanno un'etichetta); per "senza
+// etichetta" solo le uscite, come il totale mostrato. Trasferimenti ed
+// esclusi dalle statistiche restano fuori, come nei totali.
+export function sectionMovements(txs, month, sel = {}, overrides = {}, startDay = 1) {
+  const ov = migrateLabelOverrides(overrides);
+  return (txs || []).filter(t => {
+    if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) return false;
+    const a = Number(t.amount) || 0;
+    if (sel.category) {
+      if (t.category !== sel.category) return false;
+      return a < 0 || isRefund(t, ov);
+    }
+    const l = labelForCategory(t.category, ov);
+    if (sel.label) return l === sel.label;
+    return !l && a < 0;
+  });
 }
 
 // Obiettivi in euro dalle percentuali sulle entrate (default 20/50/30).
@@ -354,13 +607,14 @@ export function splitTargets(income, pct = {}) {
   return { save: inc * save / 100, fixed: inc * fixed / 100, fun: inc * fun / 100 };
 }
 
-// Speso nel mese per un budget-entità: somma delle uscite (segno positivo)
-// dei movimenti non esclusi la cui categoria è tra quelle del budget.
+// Speso netto nel mese per un budget-entità: somma con segno dei movimenti
+// non esclusi la cui categoria è tra quelle del budget — le uscite sommano,
+// i rimborsi (entrate in quelle categorie) scalano.
 export function budgetSpent(budget, txs, month, startDay = 1) {
   const cats = new Set(budget?.categorie || []);
   return (txs || [])
-    .filter(t => t && !isExcluded(t) && (Number(t.amount) || 0) < 0 && cats.has(t.category) && periodOf(t.date, startDay) === month)
-    .reduce((s, t) => s - t.amount, 0);
+    .filter(t => t && !isExcluded(t) && cats.has(t.category) && periodOf(t.date, startDay) === month)
+    .reduce((s, t) => s - (Number(t.amount) || 0), 0);
 }
 
 // Stato di una ricorrente nel mese: "pagata" se esiste un movimento reale con
@@ -368,11 +622,30 @@ export function budgetSpent(budget, txs, month, startDay = 1) {
 // nome). La data prevista è il giorno della ricorrente, limitato ai giorni
 // del mese. Se la ricorrente è disattivata, paid resta false.
 export function recurringStatus(rec, txs, month, startDay = 1) {
+  const cadence = recurrentCadence(rec);
+  const amount = Number(rec?.amount) || 0;
+  // Una-tantum (v0.21): prevista solo nel mese della sua date. Negli altri
+  // mesi applicable=false: i consumatori la ignorano (non si ripresenta
+  // nei mesi successivi). Nel suo mese, dopo la data e senza movimento
+  // corrispondente, resta visibile come scaduta (overdue).
+  if (cadence === 'once') {
+    const expectedDate = String(rec?.date || '');
+    const applicable = Boolean(expectedDate) && expectedDate.slice(0, 7) === month;
+    if (!rec || rec.attiva === false || !applicable) return { paid: false, tx: null, expectedDate, amount, cadence, applicable: false, overdue: false };
+    const key = merchantKey(rec.nome || '');
+    const match = (txs || []).find(t => {
+      if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) return false;
+      if (t.category !== rec.categoria) return false;
+      if (Math.abs((Number(t.amount) || 0) - amount) > 1) return false;
+      return !key || merchantKey(t) === key;
+    });
+    const overdue = !match && expectedDate < new Date().toISOString().slice(0, 10);
+    return { paid: Boolean(match), tx: match || null, expectedDate, amount, cadence, applicable: true, overdue };
+  }
   const dim = new Date(+month.slice(0, 4), +month.slice(5), 0).getDate();
   const day = Math.min(Math.max(1, Number(rec?.giorno) || 1), dim);
   const expectedDate = `${month}-${String(day).padStart(2, '0')}`;
-  const amount = Number(rec?.amount) || 0;
-  if (!rec || rec.attiva === false) return { paid: false, tx: null, expectedDate, amount };
+  if (!rec || rec.attiva === false) return { paid: false, tx: null, expectedDate, amount, cadence, applicable: true, overdue: false };
   const key = merchantKey(rec.nome || '');
   const match = (txs || []).find(t => {
     if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) return false;
@@ -380,5 +653,371 @@ export function recurringStatus(rec, txs, month, startDay = 1) {
     if (Math.abs((Number(t.amount) || 0) - amount) > 1) return false;
     return !key || merchantKey(t) === key;
   });
-  return { paid: Boolean(match), tx: match || null, expectedDate, amount };
+  return { paid: Boolean(match), tx: match || null, expectedDate, amount, cadence, applicable: true, overdue: false };
+}
+
+
+/* ---------- Restyle 0.15: umore della mascotte ---------- */
+
+// Umore della mascotte dagli aggregati del mese (funzione pura):
+// 'in-rosso' se c'è almeno un budget sforato o se il risparmio è negativo;
+// 'contenta' se l'obiettivo di risparmio è raggiunto senza budget sforati;
+// 'neutra' in tutti gli altri casi (anche senza entrate o senza obiettivo).
+export function mascotMood({ saved = 0, saveGoal = 0, budgetsOver = 0 } = {}) {
+  const s = Number(saved) || 0, g = Number(saveGoal) || 0, over = Number(budgetsOver) || 0;
+  if (over > 0 || s < 0) return 'in-rosso';
+  if (g > 0 && s >= g) return 'contenta';
+  return 'neutra';
+}
+
+
+/* ---------- v0.16: apprendimento categorie e ricorrenze automatiche ---------- */
+
+// Nuova mappa "imparata" dopo una correzione manuale: chiave = origine
+// normalizzata (merchantKey sul nome pulito, la stessa che categorize()
+// consulta per prima), valore = categoria scelta dall'utente. Funzione pura:
+// non modifica la mappa passata. Come la vecchia applyCategory in app.js,
+// si memorizza solo la chiave dell'oggetto (nome/descrizione), non quella
+// della descrizione grezza: per gli addebiti SEPA la descrizione bancaria
+// produrrebbe chiavi generiche ("adeudo cargo pago") valide per tutti.
+export function learnRule(learned, tx, category) {
+  const out = { ...(learned || {}) };
+  if (!tx || !category) return out;
+  const k = merchantKey(tx);
+  if (k) out[k] = category;
+  return out;
+}
+
+// Applica le regole apprese ai movimenti esistenti (al caricamento, dopo
+// import/sync e quando nasce una regola nuova). Mai ai trasferimenti e mai
+// ai movimenti con categoria scelta a mano: catManual vince sempre.
+export function applyLearnedRules(txs, learned) {
+  const rules = learned || {};
+  let changed = 0;
+  const tx = (txs || []).map(t => {
+    if (!t || t.catManual || isTransfer(t)) return t;
+    const k = merchantKey(t);
+    const target = k ? rules[k] : '';
+    if (target && target !== t.category) { changed++; return { ...t, category: target }; }
+    return t;
+  });
+  return { tx, changed };
+}
+
+// Famiglia di intervallo tra due addebiti consecutivi: 'W' settimanale
+// (~7 o ~14 giorni), 'M' mensile (~1 o ~2 mesi), '' altro.
+function gapFamily(g) {
+  if ((g >= 6 && g <= 8) || (g >= 13 && g <= 15)) return 'W';
+  if ((g >= 25 && g <= 35) || (g >= 55 && g <= 66)) return 'M';
+  return '';
+}
+
+// Rileva gli abbonamenti/ricorrenze nello storico: stessa origine
+// normalizzata, importo uguale entro +/-1 euro (stessa tolleranza di
+// recurringStatus) e almeno 3 addebiti a intervalli regolari della stessa
+// famiglia (settimanale o mensile). Solo uscite, mai trasferimenti.
+// Restituisce l'insieme degli id da marcare come ricorrenti.
+export function detectRecurringIds(txs) {
+  const groups = new Map();
+  for (const t of txs || []) {
+    if (!t || isTransfer(t) || (Number(t.amount) || 0) >= 0) continue;
+    const k = merchantKey(t);
+    if (!k) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  const ids = new Set();
+  const DAY = 86400000;
+  for (const list of groups.values()) {
+    if (list.length < 3) continue;
+    // Cluster per importo simile: ordinati per importo assoluto, un
+    // movimento entra nel primo cluster entro 1 euro dal suo riferimento.
+    const sorted = [...list].sort((a, b) => Math.abs(a.amount) - Math.abs(b.amount));
+    const clusters = [];
+    for (const t of sorted) {
+      const c = clusters.find(c => Math.abs(Math.abs(t.amount) - c.ref) <= 1);
+      if (c) c.items.push(t);
+      else clusters.push({ ref: Math.abs(t.amount), items: [t] });
+    }
+    for (const c of clusters) {
+      if (c.items.length < 3) continue;
+      const byDate = [...c.items].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      const gaps = [];
+      for (let i = 1; i < byDate.length; i++) gaps.push(Math.round((Date.parse(byDate[i].date) - Date.parse(byDate[i - 1].date)) / DAY));
+      if (gaps.length < 2) continue;
+      const fam = gapFamily(gaps[0]);
+      if (fam && gaps.every(g => gapFamily(g) === fam)) byDate.forEach(t => ids.add(t.id));
+    }
+  }
+  return ids;
+}
+
+// Marca come Ricorrente i movimenti rilevati da detectRecurringIds.
+// Non smarca mai nulla e non tocca i movimenti il cui interruttore
+// Ricorrente e' stato impostato a mano (recManual): la scelta manuale
+// vince sempre, in entrambi i sensi.
+export function applyRecurringDetection(txs) {
+  const ids = detectRecurringIds(txs);
+  let marked = 0;
+  const tx = (txs || []).map(t => {
+    if (t && ids.has(t.id) && !t.recManual && !t.isRecurring) { marked++; return { ...t, isRecurring: true }; }
+    return t;
+  });
+  return { tx, marked };
+}
+
+/* ---------- v0.19: abbonamenti, previsione fine mese, medie categoria ---------- */
+
+function parseDay(s) { const t = Date.parse(String(s || "").slice(0, 10) + "T12:00:00"); return Number.isNaN(t) ? null : t; }
+function fmtDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
+function medianNum(list) { if (!list.length) return 0; const a = [...list].sort((x, y) => x - y); const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
+function todayStr(today) { if (!today) return new Date().toISOString().slice(0, 10); if (today instanceof Date) return today.toISOString().slice(0, 10); return String(today).slice(0, 10); }
+
+// Vista abbonamenti (pura): aggrega i movimenti marcati ricorrenti per
+// esercente e le ricorrenti-entita attive non gia rappresentate da quei
+// movimenti. Importi delle uscite in valore assoluto nei totali; amount
+// resta col segno del movimento/entita.
+export function subscriptions(txs, recurrents, today) {
+  const now = todayStr(today), DAY = 86400000;
+  const groups = new Map();
+  for (const t of txs || []) {
+    if (!t || !t.isRecurring || isExcluded(t)) continue;
+    const k = merchantKey(t); if (!k) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  const items = [];
+  for (const [k, list] of groups) {
+    const byDate = [...list].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const last = byDate[byDate.length - 1];
+    const gaps = [];
+    for (let i = 1; i < byDate.length; i++) { const d = Math.round((parseDay(byDate[i].date) - parseDay(byDate[i - 1].date)) / DAY); if (d > 0) gaps.push(d); }
+    const medGap = gaps.length ? medianNum(gaps) : 30;
+    const fam = gaps.length ? gapFamily(Math.round(medGap)) : "";
+    const cadence = fam === "W" ? "settimanale" : fam === "M" ? "mensile" : (medGap <= 10 ? "settimanale" : "mensile");
+    const intervalDays = cadence === "settimanale" ? (medGap >= 13 ? 14 : 7) : Math.max(28, Math.min(31, Math.round(medGap) || 30));
+    const amount = Number(last.amount) || 0;
+    const lastMs = parseDay(last.date);
+    const nextDate = lastMs === null ? now : fmtDay(lastMs + intervalDays * DAY);
+    const monthlyEquivalent = cadence === "settimanale" ? Math.abs(amount) * 52 / 12 : Math.abs(amount);
+    items.push({ key: k, name: last.name || last.description || k, nome: last.name || last.description || k, category: last.category || "", categoria: last.category || "", amount, importo: amount, cadence, cadenza: cadence, intervalDays, lastDate: last.date, ultimoAddebito: last.date, nextDate, prossimoRinnovo: nextDate, monthlyEquivalent, equivalenteMensile: monthlyEquivalent, count: byDate.length });
+  }
+  const represented = new Set(items.map(x => x.key));
+  for (const r of recurrents || []) {
+    if (!r || r.attiva === false) continue;
+    const amt = Number(r.amount) || 0; if (amt >= 0) continue;
+    const k = merchantKey(r.nome || ""); if (k && represented.has(k)) continue;
+    // Una-tantum (v0.21): compare solo nel mese della sua data (anche se
+    // gia scaduta e non pagata in quel mese), mai nei mesi successivi.
+    if (recurrentCadence(r) === 'once') {
+      const d = String(r.date || '');
+      if (!d || d.slice(0, 7) !== now.slice(0, 7)) continue;
+      items.push({ key: k, name: r.nome || "Ricorrente", nome: r.nome || "Ricorrente", category: r.categoria || "", categoria: r.categoria || "", amount: amt, importo: amt, cadence: "una-tantum", cadenza: "una-tantum", intervalDays: 0, lastDate: null, ultimoAddebito: null, nextDate: d, prossimoRinnovo: d, monthlyEquivalent: Math.abs(amt), equivalenteMensile: Math.abs(amt), count: 0, fromRecurrent: true, once: true });
+      if (k) represented.add(k);
+      continue;
+    }
+    const y = +now.slice(0, 4), mo = +now.slice(5, 7);
+    const dim = new Date(y, mo, 0).getDate();
+    const day = Math.min(Math.max(1, Number(r.giorno) || 1), dim);
+    let cand = now.slice(0, 8) + String(day).padStart(2, "0");
+    if (cand < now) { const nm = shiftMonth(now.slice(0, 7), 1); const ndim = new Date(+nm.slice(0, 4), +nm.slice(5), 0).getDate(); cand = nm + "-" + String(Math.min(day, ndim)).padStart(2, "0"); }
+    items.push({ key: k, name: r.nome || "Ricorrente", nome: r.nome || "Ricorrente", category: r.categoria || "", categoria: r.categoria || "", amount: amt, importo: amt, cadence: "mensile", cadenza: "mensile", intervalDays: 30, lastDate: null, ultimoAddebito: null, nextDate: cand, prossimoRinnovo: cand, monthlyEquivalent: Math.abs(amt), equivalenteMensile: Math.abs(amt), count: 0, fromRecurrent: true });
+    if (k) represented.add(k);
+  }
+  items.sort((a, b) => String(a.nextDate).localeCompare(String(b.nextDate)));
+  const totalMonthly = items.filter(x => x.amount < 0).reduce((s, x) => s + x.monthlyEquivalent, 0);
+  return { items, totalMonthly, totaleMensile: totalMonthly, totalAnnual: totalMonthly * 12, totaleAnnuale: totalMonthly * 12 };
+}
+
+// Medie mensili nette per categoria sugli ultimi months mesi (incluso
+// refMonth): uscite meno rimborsi della stessa categoria, diviso months.
+export function categoryAverages(txs, refMonth, months = 6, overrides = {}, startDay = 1) {
+  const n = Math.max(1, Number(months) || 6), out = {};
+  const win = new Set(); for (let i = 0; i < n; i++) win.add(shiftMonth(refMonth, -i));
+  for (const t of txs || []) {
+    if (!t || isExcluded(t) || !win.has(periodOf(t.date, startDay))) continue;
+    const a = Number(t.amount) || 0, c = t.category || "Altro";
+    if (a < 0) out[c] = (out[c] || 0) - a;
+    else if (a > 0 && isRefund(t, overrides)) out[c] = (out[c] || 0) - a;
+  }
+  for (const c of Object.keys(out)) out[c] = out[c] / n;
+  return out;
+}
+
+// Previsione fine periodo (pura): saldo attuale + ricorrenti residue
+// attese del periodo - spesa variabile proiettata sui giorni restanti.
+// Con startDay 1 il periodo è il mese solare (comportamento storico,
+// identico); con startDay = CYCLE_START_DAY (v0.22) l'orizzonte è la
+// fine del ciclo stipendio: il giorno prima del prossimo stipendio.
+export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {}, startDay = 1) {
+  const now = todayStr(today), month = periodOf(now, startDay);
+  const range = cycleRange(month, startDay);
+  const DAY = 86400000;
+  const daysElapsed = Math.max(1, Math.round((parseDay(now) - parseDay(range.start)) / DAY) + 1);
+  const daysRemaining = Math.max(0, Math.round((parseDay(range.end) - parseDay(now)) / DAY));
+  const balance = Array.isArray(accounts) && accounts.length ? totalBalance(accounts, txs) : (txs || []).reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  let expectedIncome = 0, expectedOut = 0;
+  const subs = subscriptions(txs, [], now);
+  for (const it of subs.items) {
+    if (it.nextDate && it.nextDate > now && it.nextDate <= range.end) { if (it.amount > 0) expectedIncome += it.amount; else expectedOut += Math.abs(it.amount); }
+  }
+  const represented = new Set(subs.items.map(x => x.key));
+  for (const r of recurrents || []) {
+    if (!r || r.attiva === false) continue;
+    const k = merchantKey(r.nome || ""); if (k && represented.has(k)) continue;
+    const st = recurringStatus(r, txs, month, startDay);
+    if (st.applicable === false) continue;
+    if (!st.paid) {
+      let exp = st.expectedDate;
+      // Nel ciclo, una ricorrente mensile con giorno prima dell'inizio
+      // ciclo cade stavolta nel mese solare successivo (es. giorno 5 con
+      // ciclo dal 10: il 5 del mese dopo, dentro lo stesso ciclo): porta
+      // la data attesa dentro la finestra. Con startDay 1 non cambia
+      // nulla (la data attesa è già nel mese).
+      if (startDay > 1 && recurrentCadence(r) !== 'once' && exp && exp < range.start) {
+        let guard = 0;
+        while (exp < range.start && guard++ < 3) {
+          const nm = shiftMonth(exp.slice(0, 7), 1);
+          const nd = new Date(+nm.slice(0, 4), +nm.slice(5), 0).getDate();
+          exp = nm + "-" + String(Math.min(+exp.slice(8, 10), nd)).padStart(2, "0");
+        }
+      }
+      if (startDay > 1 && exp && exp > range.end) continue;
+      const a = Number(r.amount) || 0; if (a > 0) expectedIncome += a; else expectedOut += Math.abs(a);
+    }
+  }
+  const variableOf = list => list.reduce((s, t) => { if (!t || isExcluded(t) || t.isRecurring) return s; const a = Number(t.amount) || 0; if (a < 0) return s - a; if (a > 0 && isRefund(t, overrides)) return s - a; return s; }, 0);
+  const curList = (txs || []).filter(t => t && periodOf(t.date, startDay) === month && t.date <= now);
+  const curVarCount = curList.filter(t => !isExcluded(t) && !t.isRecurring && (Number(t.amount) || 0) < 0).length;
+  let dailyAvg = daysElapsed > 0 ? Math.max(0, variableOf(curList)) / daysElapsed : 0;
+  if (daysElapsed < 7 || curVarCount < 3) {
+    let tot = 0, days = 0;
+    for (let i = 1; i <= 3; i++) { const m = shiftMonth(month, -i); const ml = (txs || []).filter(t => t && periodOf(t.date, startDay) === m); tot += Math.max(0, variableOf(ml)); const r = cycleRange(m, startDay); days += Math.round((parseDay(r.end) - parseDay(r.start)) / DAY) + 1; }
+    if (days > 0 && tot > 0) dailyAvg = tot / days;
+  }
+  const projectedVariable = dailyAvg * daysRemaining;
+  const availableAfterFixed = balance + expectedIncome - expectedOut;
+  const forecast = availableAfterFixed - projectedVariable;
+  // "Puoi spendere ancora" (v0.26.1): quanto resta del budget di QUESTO
+  // ciclo = entrate del ciclo - uscite del ciclo (trasferimenti esclusi,
+  // somma con segno come il "risparmio" di monthLabelTotals), piu' le
+  // entrate ricorrenti ancora attese e meno le uscite ricorrenti ancora
+  // dovute entro fine ciclo. NON e' il saldo: il saldo include i
+  // risparmi dei cicli precedenti, che non sono budget di questo ciclo.
+  // E non dipende dalla proiezione della spesa variabile: quando la
+  // proiezione va a zero, la vecchia formula mostrava l'intero saldo
+  // (bug segnalato il 17/12/2026).
+  let cycleNet = 0;
+  for (const t of txs || []) {
+    if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) continue;
+    cycleNet += Number(t.amount) || 0;
+  }
+  const safeToSpend = Math.max(0, cycleNet + expectedIncome - expectedOut);
+  const dailyQuota = daysRemaining > 0 ? safeToSpend / daysRemaining : safeToSpend;
+  return { month, cycleStart: range.start, cycleEnd: range.end, balance, saldo: balance, expectedIncome, entrateAttese: expectedIncome, expectedOut, usciteAttese: expectedOut, projectedVariable, spesaProiettata: projectedVariable, dailyAvg, mediaGiornaliera: dailyAvg, forecast, saldoPrevisto: forecast, cycleNet, nettoCiclo: cycleNet, safeToSpend, dailyQuota, quotaGiornaliera: dailyQuota, daysRemaining, giorniRestanti: daysRemaining };
+}
+
+
+/* ---------- v0.20: avvisi automatici, blocco, filtri salvati ---------- */
+
+// Avvisi automatici (puri, nessuna configurazione, soglie fisse):
+// (a) rinnovo abbonamento entro 7 giorni da subscriptions();
+// (b) uscita insolita: singola uscita negli ultimi 30 giorni superiore al
+//     doppio della media mensile della sua categoria (categoryAverages)
+//     E superiore a 50 euro;
+// (c) movimento grande: singola uscita >= 500 euro negli ultimi 30 giorni
+//     non ricorrente. Un movimento genera al piu' un avviso: il tipo
+//     "grande" ha precedenza su "insolito" (niente doppioni sulla stessa
+//     riga). Gli avvisi budget NON sono duplicati qui: restano in plan().
+export function smartAlerts(txs, recurrents = [], budgets = [], today, overrides = {}, startDay = 1) {
+  if (typeof budgets === 'string' || budgets instanceof Date) { today = budgets; budgets = []; }
+  const now = todayStr(today);
+  const nowMs = parseDay(now);
+  if (nowMs === null) return [];
+  const DAY = 86400000;
+  const alerts = [];
+  const subs = subscriptions(txs, recurrents, now);
+  for (const it of subs.items || []) {
+    if (!it || !it.nextDate) continue;
+    const amt = Number(it.amount) || 0;
+    if (amt >= 0) continue;
+    const ms = parseDay(it.nextDate);
+    if (ms === null) continue;
+    const diff = Math.round((ms - nowMs) / DAY);
+    if (diff < 0 || diff > 7) continue;
+    alerts.push({ type: 'renewal', name: it.name || it.nome || '', amount: amt, date: it.nextDate, nextDate: it.nextDate, days: diff, category: it.category || it.categoria || '' });
+  }
+  const avgs = categoryAverages(txs, now.slice(0, 7), 6, overrides, startDay);
+  for (const t of txs || []) {
+    if (!t || isExcluded(t)) continue;
+    const a = Number(t.amount) || 0;
+    if (a >= 0) continue;
+    const ms = parseDay(t.date);
+    if (ms === null) continue;
+    const diff = (nowMs - ms) / DAY;
+    if (diff < 0 || diff >= 30) continue;
+    const amt = Math.abs(a);
+    const name = t.name || t.description || '';
+    if (amt >= 500) {
+      if (!t.isRecurring) alerts.push({ type: 'large', id: t.id, name, amount: a, date: t.date, category: t.category || '' });
+    } else {
+      const avg = Number(avgs[t.category || 'Altro']) || 0;
+      if (avg > 0 && amt > 2 * avg && amt > 50) {
+        alerts.push({ type: 'unusual', id: t.id, name, amount: a, date: t.date, category: t.category || '', average: avg });
+      }
+    }
+  }
+  const order = { renewal: 0, large: 1, unusual: 2 };
+  alerts.sort((x, y) => (order[x.type] - order[y.type]) || String(x.date).localeCompare(String(y.date)));
+  return alerts;
+}
+
+// Categorizzazione in blocco (pura): applica la categoria SOLO ai movimenti
+// con id in ids, marcandoli catManual. Non crea regole di apprendimento e
+// non tocca nessun altro movimento (gli altri restano gli stessi oggetti).
+export function bulkSetCategory(txs, ids, category) {
+  const set = new Set(ids || []);
+  if (!category || !set.size) return [...(txs || [])];
+  return (txs || []).map(t => (t && set.has(t.id)) ? { ...t, category, catManual: true } : t);
+}
+
+// Segna come visti in blocco (pura): solo gli id selezionati.
+export function bulkMarkSeen(txs, ids) {
+  const set = new Set(ids || []);
+  if (!set.size) return [...(txs || [])];
+  return (txs || []).map(t => (t && set.has(t.id)) ? { ...t, seen: true } : t);
+}
+
+// Serializzazione dei parametri filtro di filterTx(): oggetto piatto e
+// stabile, pronto per localStorage (JSON) e per il round-trip.
+export function serializeFilter(f = {}) {
+  return {
+    q: String(f.q || ''),
+    type: f.type || 'all',
+    category: String(f.category || ''),
+    tag: String(f.tag || ''),
+    accountId: String(f.accountId || ''),
+    starred: Boolean(f.starred),
+    unseen: Boolean(f.unseen),
+  };
+}
+
+// Inverso di serializeFilter(): accetta l'oggetto o la sua stringa JSON e
+// restituisce parametri validi per filterTx(). Input sporco -> filtro vuoto.
+export function deserializeFilter(raw = {}) {
+  try {
+    const o = typeof raw === 'string' ? JSON.parse(raw) : (raw || {});
+    return serializeFilter(o);
+  } catch { return serializeFilter({}); }
+}
+export const serializeFilterParams = serializeFilter;
+export const parseSavedFilter = deserializeFilter;
+
+// Normalizza l'elenco dei filtri salvati letto da localStorage:
+// tiene solo voci con nome e parametri filtro validi.
+export function normalizeSavedFilters(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(x => x && typeof x.name === 'string' && x.name.trim())
+    .map(x => ({ id: String(x.id || x.name), name: x.name.trim(), filter: deserializeFilter(x.filter || x.params || x) }));
 }

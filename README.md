@@ -1,6 +1,6 @@
 # Purrse
 
-![Versione](https://img.shields.io/badge/versione-0.14.0-6e349c)
+![Versione](https://img.shields.io/badge/versione-0.26.3-6e349c)
 
 **Purrse** è un'app di finanza personale che gira interamente a casa tua:
 una PWA (Progressive Web App) in JavaScript vanilla, senza build e senza
@@ -19,9 +19,12 @@ nessuna pubblicità.
 - **Movimenti**: lista raggruppata per giorno con ricerca, filtri (tipo,
   categoria, tag, conto, preferiti, non visti), modifica completa,
   divisione di un movimento in due, note e movimenti ricorrenti marcati.
-- **Categorie automatiche**: regole a parole chiave in italiano, regole
-  personali e apprendimento dalle tue correzioni; classificazione AI
-  opzionale (Gemini, con la tua chiave, solo nomi esercente).
+  Le entrate si distinguono a colpo d'occhio: importo con segno `+`.
+- **Categorie automatiche**: set di 14 categorie con colori dedicati,
+  regole a parole chiave in italiano, regole personali e apprendimento
+  dalle tue correzioni; classificazione AI opzionale (Gemini, con la
+  tua chiave, solo nomi esercente). Le categorie vecchie vengono
+  migrate automaticamente al nuovo set al primo avvio.
 - **Etichette Necessità & Desideri**: ogni categoria ha un'etichetta
   (Obblighi, Necessità, Desideri) e la schermata omonima divide le
   entrate del mese tra risparmio, spese fisse e spese a piacere, con
@@ -32,7 +35,19 @@ nessuna pubblicità.
   "già pagata" dedotto dai movimenti reali e "saldo dopo le ricorrenti".
 - **Panoramica**: anelli entrate/uscite, andamento 6 mesi, confronto col
   mese precedente, "resta dopo le spese fisse", mese contabile dal
-  giorno dello stipendio, patrimonio netto manuale.
+  giorno dello stipendio, patrimonio netto manuale. Ogni categoria è
+  apribile: vedi l'elenco degli acquisti che la compongono (drill-down,
+  anche in Pianificazione).
+- **Ciclo stipendio e budget automatico**: il ciclo va dal giorno 10 al
+  9 del mese dopo. Se configuri il nome del tuo datore di lavoro
+  (Account → Impostazioni → Pagatore dello stipendio), gli accrediti di
+  stipendio — tredicesima e quattordicesima incluse — formano da soli
+  il budget del ciclo, e Panoramica mostra la quota di ogni categoria
+  su quel budget.
+- **Home**: carta del conto con saldo in evidenza e «Puoi spendere
+  ancora»: quanto puoi spendere da qui a fine ciclo al netto del ciclo
+  corrente, delle ricorrenti attese e di quelle dovute — non il saldo
+  pieno. Sotto, la previsione di fine ciclo.
 - **Import/Export**: CSV, OFX, XLSX ed estratti conto PDF; export CSV e
   backup completo in JSON.
 - **Sync banca** (opzionale): movimenti letti dal tuo conto via Enable

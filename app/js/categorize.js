@@ -1,37 +1,60 @@
+// Categorie (v0.25): set di 14 categorie con colori pastello dedicati —
+// cerchio colorato con glifo semplice. Il glifo diventa blu notte
+// automatico sui fondi chiari (vedi icons.js).
 // colore, icona (vedi icons.js), gruppo per la sezione "Ricorrenti", sottotitolo mostrato sotto il movimento
 export const CATEGORIES = {
-  'Stipendio':         { color: '#f5a50a', icon: 'briefcase', group: 'Entrate', sub: 'Stipendio e redditi' },
-  'Bonus e interessi': { color: '#f5a50a', icon: 'trend', group: 'Entrate', sub: 'Interessi, cashback, bonus' },
-  'Casa':              { color: '#a8c010', icon: 'home', group: 'Bollette e utenze', sub: 'Affitto, mutuo, casa' },
-  'Bollette':          { color: '#a8c010', icon: 'bolt', group: 'Bollette e utenze', sub: 'Luce, gas, telefono' },
-  'Spesa':             { color: '#4cba3c', icon: 'cart', group: 'Altro', sub: 'Spesa alimentare' },
-  'Ristoranti':        { color: '#4cba3c', icon: 'food', group: 'Altro', sub: 'Mangiare fuori, delivery' },
-  'Trasporti':         { color: '#4a6ee0', icon: 'car', group: 'Trasporti', sub: 'Carburante, mezzi' },
-  'Abbonamenti':       { color: '#1ca7ec', icon: 'tv', group: 'Abbonamenti', sub: 'TV, film, streaming' },
-  'Svago':             { color: '#1ca7ec', icon: 'person', group: 'Altro', sub: 'Cultura, eventi, sport' },
-  'Salute':            { color: '#e8834a', icon: 'health', group: 'Altro', sub: 'Farmacia, salute' },
-  'Cura persona':      { color: '#e8834a', icon: 'person', group: 'Altro', sub: 'Parrucchiere, estetica' },
-  'Shopping':          { color: '#00a47c', icon: 'bag', group: 'Altro', sub: 'Acquisti, abbigliamento' },
-  'Contanti':          { color: '#c85a5a', icon: 'money', group: 'Altro', sub: 'Prelievi' },
-  'Bonifici':          { color: '#7a7aa8', icon: 'swap', group: 'Altro', sub: 'Trasferimenti' },
-  'Altro':             { color: '#9a9aa6', icon: 'dots', group: 'Altro', sub: 'Non categorizzato' },
+  'Stipendio':                { color: '#2e86c8', icon: 'briefcase', group: 'Entrate', sub: 'Stipendio e redditi' },
+  'Altre entrate':            { color: '#7fc8bc', icon: 'trend', group: 'Entrate', sub: 'Interessi, cashback, bonus' },
+  'Alimentari e supermercati': { color: '#7fb069', icon: 'cart', group: 'Altro', sub: 'Supermercato e alimentari' },
+  'Ristoranti e bar':         { color: '#e76f51', icon: 'food', group: 'Altro', sub: 'Mangiare fuori, delivery' },
+  'Shopping':                 { color: '#8ec9ee', icon: 'bag', group: 'Altro', sub: 'Acquisti, abbigliamento' },
+  'Tempo libero':             { color: '#f5b078', icon: 'sun', group: 'Tempo libero', sub: 'Svago, cultura, abbonamenti' },
+  'Casa':                     { color: '#f2994a', icon: 'home', group: 'Bollette e utenze', sub: 'Affitto, mutuo, casa' },
+  'Bollette e utenze':        { color: '#b39ddb', icon: 'bolt', group: 'Bollette e utenze', sub: 'Luce, gas, telefono' },
+  'Trasporti':                { color: '#f6d34a', icon: 'car', group: 'Trasporti', sub: 'Carburante, mezzi' },
+  'Salute e benessere':       { color: '#f19fb8', icon: 'health', group: 'Altro', sub: 'Farmacia, salute, cura di sé' },
+  'Viaggi':                   { color: '#4fb0c6', icon: 'plane', group: 'Altro', sub: 'Voli, hotel, vacanze' },
+  'Educazione e formazione':  { color: '#f2705c', icon: 'school', group: 'Altro', sub: 'Scuola, università, corsi' },
+  'Contanti e servizi bancari': { color: '#92d68b', icon: 'bank', group: 'Altro', sub: 'Prelievi, bonifici, banca' },
+  'Altro':                    { color: '#b0b7c3', icon: 'dots', group: 'Altro', sub: 'Non categorizzato' },
 };
+
+// Migrazione v0.25: vecchie categorie -> nuove categorie. Le
+// categorie invariate (Stipendio, Casa, Trasporti, Shopping, Altro)
+// non compaiono: restano com'erano.
+export const CATEGORY_MIGRATION_V25 = {
+  'Bonus e interessi': 'Altre entrate',
+  'Bollette': 'Bollette e utenze',
+  'Spesa': 'Alimentari e supermercati',
+  'Ristoranti': 'Ristoranti e bar',
+  'Abbonamenti': 'Tempo libero',
+  'Svago': 'Tempo libero',
+  'Salute': 'Salute e benessere',
+  'Cura persona': 'Salute e benessere',
+  'Regali': 'Altro',
+  'Contanti': 'Contanti e servizi bancari',
+  'Bonifici': 'Contanti e servizi bancari',
+};
+
+export const migrateCategoryName = name => CATEGORY_MIGRATION_V25[name] || name;
 
 const RULES = [
   ['Stipendio', /stipendio|emolument|salary|payroll|busta paga|tredicesima|quattordicesima|nomina|nómina/],
-  ['Bonus e interessi', /interessi|cashback|bonus|promozione commerciale|rimborso fiscale|dividendo|bonificación|promoción|comisiones|liquidación|liquidacion/],
-  ['Cura persona', /capelli|parrucch|barber|estetic|nails|beauty|profumeria|sephora|douglas|kiko|acqua\s*&\s*sapone|tigota/],
-  ['Abbonamenti', /netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|apple\s*one|icloud|youtube|dazn|now tv|sky |google one|chatgpt|openai|claude|anthropic|cursor|github|cloudflare|torbox|microsoft\s*365|adobe|playstation plus|xbox|nintendo online|timvision|chili/],
-  ['Spesa', /conad|coop|esselunga|carrefour|lidl|eurospin|md\b|pam\b|aldi|penny|despar|interspar|eurospar|iper|supermerc|famila|tigros|il gigante|bennet|crai|sigma|deco|decò|ard discount|todis|naturasi|alimentari|macelleria|panificio|fruttivendolo|pescheria|salumeria|forno\b/],
-  ['Ristoranti', /ristorant|pizzeria|trattoria|osteria|bar\b|tabacchi|distributori automatic|pizza|bruschetta|gusto|mood|caffe|caffè|cafe|pasticceria|gelateria|paninoteca|pub\b|birreria|enoteca|mcdonald|burger|kfc|poke|kebab|sushi|deliveroo|glovo|just eat|uber eats|starbucks|autogrill|roadhouse|old wild west/],
-  ['Trasporti', /trenitalia|italo|atm\b|atac|anm\b|gtt\b|uber\b|taxi|freenow|telepass|unipolmove|autostrad|eni\b|q8|ip\b|tamoil|esso|shell|totalerg|petroli|benzin|carburant|distributore|flixbus|ryanair|easyjet|ita airways|wizz|vueling|volotea|lufthansa|parcheggio|easypark|mycicero|officina|gommista|autolavaggio|bollo auto|assicurazione auto/],
-  ['Bollette', /enel|eni plenitude|edison|a2a|hera|iren|acea|sorgenia|illumia|wekiwi|e\.on|tim\b|vodafone|wind|windtre|iliad|fastweb|ho\.\s*mobile|very mobile|kena|poste mobile|sky wifi|aruba|bolletta|luce|gas\b|tari\b|acqua\b/],
+  ['Altre entrate', /interessi|cashback|bonus|promozione commerciale|rimborso fiscale|dividendo|bonificación|promoción|comisiones|liquidación|liquidacion/],
+  ['Salute e benessere', /capelli|parrucch|barber|estetic|nails|beauty|profumeria|sephora|douglas|kiko|acqua\s*&\s*sapone|tigota/],
+  ['Tempo libero', /netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|apple\s*one|icloud|youtube|dazn|now tv|sky |google one|chatgpt|openai|claude|anthropic|cursor|github|cloudflare|torbox|microsoft\s*365|adobe|playstation plus|xbox|nintendo online|timvision|chili/],
+  ['Alimentari e supermercati', /conad|coop|esselunga|carrefour|lidl|eurospin|md\b|pam\b|aldi|penny|despar|interspar|eurospar|iper|supermerc|famila|tigros|il gigante|bennet|crai|sigma|deco|decò|ard discount|todis|naturasi|alimentari|macelleria|panificio|fruttivendolo|pescheria|salumeria|forno\b/],
+  ['Ristoranti e bar', /ristorant|pizzeria|trattoria|osteria|bar\b|tabacchi|distributori automatic|pizza|bruschetta|gusto|mood|caffe|caffè|cafe|pasticceria|gelateria|paninoteca|pub\b|birreria|enoteca|mcdonald|burger|kfc|poke|kebab|sushi|deliveroo|glovo|just eat|uber eats|starbucks|autogrill|roadhouse|old wild west/],
+  ['Viaggi', /booking\.com|airbnb|hotel|b&b|agriturismo|ryanair|easyjet|ita airways|wizz|vueling|volotea|lufthansa|airbnb|expedia|lastminute|volagratis|skyscanner|hostel|resort|villaggio turistico/],
+  ['Trasporti', /trenitalia|italo|atm\b|atac|anm\b|gtt\b|uber\b|taxi|freenow|telepass|unipolmove|autostrad|eni\b|q8|ip\b|tamoil|esso|shell|totalerg|petroli|benzin|carburant|distributore|flixbus|parcheggio|easypark|mycicero|officina|gommista|autolavaggio|bollo auto|assicurazione auto/],
+  ['Bollette e utenze', /enel|eni plenitude|edison|a2a|hera|iren|acea|sorgenia|illumia|wekiwi|e\.on|tim\b|vodafone|wind|windtre|iliad|fastweb|ho\.\s*mobile|very mobile|kena|poste mobile|sky wifi|aruba|bolletta|luce|gas\b|tari\b|acqua\b/],
   ['Casa', /affitto|condomin|mutuo|ikea|leroy\s*merlin|brico|obi\b|tecno|ferramenta|canone locazione|arredamento|mondo convenienza|maison du monde|kasanova/],
-  ['Salute', /farmacia|parafarmacia|medic|clinica|ospedale|dentist|odontoiatr|ottic|salmoiraghi|asl\b|analisi|laboratorio|fisioterap|psicolog|oculist|ticket sanitario/],
+  ['Salute e benessere', /farmacia|parafarmacia|medic|clinica|ospedale|dentist|odontoiatr|ottic|salmoiraghi|asl\b|analisi|laboratorio|fisioterap|psicolog|oculist|ticket sanitario/],
+  ['Educazione e formazione', /universit|tasse universitarie|scuola|udemy|coursera|skillshare|masterclass|corso di formazione|formazione professionale/],
+  ['Shopping', /gift\s*card|giftcard|buono\s+regalo/],
   ['Shopping', /amazon|amzn|klarna|whop|zalando|zara|h&m|bershka|pull&bear|stradivarius|ovs\b|primark|uniqlo|nike|adidas|decathlon|mediaworld|euronics|trony|expert\b|shein|temu|aliexpress|ebay|vinted|subito|apple store|feltrinelli|mondadori|paypal/],
-  ['Svago', /cinema|uci\b|the space|teatro|ticketone|vivaticket|dice\b|steam|playstation|nintendo|xbox|palestra|gym|virgin active|mcfit|fitactive|piscina|padel|calcetto|museo|concert|booking\.com|airbnb|hotel|b&b|agriturismo/],
-  ['Contanti', /prelievo|bancomat|atm prel|cash/],
-  ['Bonifici', /bonifico|sepa|giroconto|transferencia|bon\.|revolut|satispay|wise|n26|postepay/],
+  ['Tempo libero', /cinema|uci\b|the space|teatro|ticketone|vivaticket|dice\b|steam|playstation|nintendo|xbox|palestra|gym|virgin active|mcfit|fitactive|piscina|padel|calcetto|museo|concert/],
+  ['Contanti e servizi bancari', /prelievo|bancomat|atm prel|cash|bonifico|sepa|giroconto|transferencia|bon\.|revolut|satispay|wise|n26|postepay|commissione|canone conto|imposta di bollo|spese conto/],
 ];
 
 // Prefissi e parole di rumore bancario da ignorare nella chiave esercente
@@ -94,27 +117,34 @@ export function categorize(t, learned = {}, customRules = []) {
   return 'Altro';
 }
 
-// Etichette delle categorie (PR 3, stile MoneyMatter): ogni categoria di spesa
-// appartiene a un blocco tra Obblighi, Necessità e Desideri. Le entrate
-// (Stipendio, Bonus e interessi) e le categorie senza voce qui non hanno etichetta.
+// Etichette delle categorie (PR 3): ogni categoria di spesa
+// appartiene a un blocco tra Necessità e Desideri. Le entrate
+// (Stipendio, Altre entrate) e le categorie senza voce qui non hanno etichetta.
 export const CATEGORY_LABELS = {
-  'Bollette': 'obblighi',
-  'Casa': 'obblighi',
-  'Spesa': 'necessita',
+  'Bollette e utenze': 'necessita',
+  'Casa': 'necessita',
+  'Alimentari e supermercati': 'necessita',
   'Trasporti': 'necessita',
-  'Salute': 'necessita',
-  'Contanti': 'necessita',
-  'Ristoranti': 'desideri',
-  'Abbonamenti': 'desideri',
-  'Svago': 'desideri',
+  'Salute e benessere': 'necessita',
+  'Contanti e servizi bancari': 'necessita',
+  'Educazione e formazione': 'necessita',
+  'Ristoranti e bar': 'desideri',
+  'Tempo libero': 'desideri',
   'Shopping': 'desideri',
-  'Cura persona': 'desideri',
+  'Viaggi': 'desideri',
 };
 
-export const LABEL_NAMES = { obblighi: 'Obblighi', necessita: 'Necessità', desideri: 'Desideri' };
+export const LABEL_NAMES = { necessita: 'Necessità', desideri: 'Desideri' };
 
 // Etichetta effettiva di una categoria: vince l'override utente (stringa vuota
 // negli override = etichetta rimossa), altrimenti il mapping di default.
+// Innesto DISATTIVATO per un futuro fallback LLM: la categorizzazione
+// v0.16 e' interamente deterministica (regole integrate + regole utente +
+// apprendimento dalle correzioni) e funziona offline a costo zero.
+// Un eventuale fallback esterno potra' essere agganciato qui, fuori dalle
+// priorita' di categorize(); finche' vale null non viene mai invocato.
+export const LLM_FALLBACK = null;
+
 export function labelForCategory(category, overrides = {}) {
   if (overrides && Object.prototype.hasOwnProperty.call(overrides, category)) return overrides[category] || null;
   return CATEGORY_LABELS[category] || null;

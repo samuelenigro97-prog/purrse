@@ -1,18 +1,25 @@
 import { parseFile } from './parse.js';
-import { categorize, merchantKey, CATEGORIES, CATEGORY_LABELS, LABEL_NAMES, labelForCategory } from './categorize.js';
+import { categorize, merchantKey, CATEGORIES, CATEGORY_LABELS, LABEL_NAMES, labelForCategory, migrateCategoryName } from './categorize.js';
 import { classifyWithGemini } from './ai.js';
 import { icon, badge } from './icons.js';
 import {
-  isTransfer, isExcluded, normalizeTx, formatListAmount, dayTotal,
+  isTransfer, isExcluded, isRefund, sectionMovements, normalizeTx, formatListAmount, dayTotal,
   periodOf, filterTx, splitTx, budgetStatus, trendSeries, compareMonths,
   leftAfterFixed, toCSV, parseTags, ACCOUNT_TYPES, ensureAccounts,
   accountBalance, totalBalance, ensureBankAccount, mapBankTx,
   mergeBankTransactions, shouldAutoSyncBank, monthLabelTotals, splitTargets,
-  budgetSpent, recurringStatus,
+  migrateLabelOverrides,
+  budgetSpent, recurringStatus, mascotMood,
+  learnRule, applyLearnedRules, applyRecurringDetection,
+  subscriptions, forecastMonthEnd, categoryAverages,
+  CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare,
+  smartAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
+  makeTransferPair, removeTxWithPeer, transferPeerOf,
+  goalProgress, applyGoalContribution, normalizeRecurrent,
 } from './logic.js';
 
 // URL del backend banca (vedi cartella backend/ nel repo): vuoto = percorso
-// /bank sullo stesso dominio dell'app, la configurazione consigliata (app e
+// /bank sullo stesso dominio dell’app, la configurazione consigliata (app e
 // backend dietro lo stesso reverse proxy). Si imposta da Account > Banca e
 // resta salvato solo in locale (localStorage.bankUrl).
 function bankBase() {
@@ -31,7 +38,9 @@ const store = {
   get learned() { return load('learned', '{}'); }, set learned(v) { localStorage.setItem('learned', JSON.stringify(v)); },
   get budgets() { return normBudgets(load('budgets', '{}')); }, set budgets(v) { localStorage.setItem('budgets', JSON.stringify(v)); },
   get budgetPlans() { return load('budgetPlans', '[]'); }, set budgetPlans(v) { localStorage.setItem('budgetPlans', JSON.stringify(v)); },
+  get savedFilters() { return load('savedFilters', '[]'); }, set savedFilters(v) { localStorage.setItem('savedFilters', JSON.stringify(v)); },
   get recurrents() { return load('recurrents', '[]'); }, set recurrents(v) { localStorage.setItem('recurrents', JSON.stringify(v)); },
+  get goals() { return load('goals', '[]'); }, set goals(v) { localStorage.setItem('goals', JSON.stringify(v)); },
   get customCats() { return load('customCats', '{}'); }, set customCats(v) { localStorage.setItem('customCats', JSON.stringify(v)); },
   get settings() { return load('settings', '{"startDay":1}'); }, set settings(v) { localStorage.setItem('settings', JSON.stringify(v)); },
   get assets() { return load('assets', '[]'); }, set assets(v) { localStorage.setItem('assets', JSON.stringify(v)); },
@@ -39,7 +48,6 @@ const store = {
   get rules() { return load('rules', '[]'); }, set rules(v) { localStorage.setItem('rules', JSON.stringify(v)); },
   get aiKey() { return localStorage.getItem('aiKey') || ''; }, set aiKey(v) { v ? localStorage.setItem('aiKey', v) : localStorage.removeItem('aiKey'); },
   get aiAuto() { return localStorage.getItem('aiAuto') !== '0'; }, set aiAuto(v) { localStorage.setItem('aiAuto', v ? '1' : '0'); },
-  get sound() { return localStorage.getItem('sound') !== '0'; }, set sound(v) { localStorage.setItem('sound', v ? '1' : '0'); },
   get bankToken() { return localStorage.getItem('bankToken') || ''; }, set bankToken(v) { v ? localStorage.setItem('bankToken', v) : localStorage.removeItem('bankToken'); },
   get bankUrl() { return localStorage.getItem('bankUrl') || ''; }, set bankUrl(v) { v ? localStorage.setItem('bankUrl', v) : localStorage.removeItem('bankUrl'); },
   get lastBankSync() { return localStorage.getItem('lastBankSync') || ''; }, set lastBankSync(v) { v ? localStorage.setItem('lastBankSync', v) : localStorage.removeItem('lastBankSync'); },
@@ -50,10 +58,56 @@ Object.assign(CATEGORIES, store.customCats);
 if (localStorage.getItem('budgetPlans') === null) {
   store.budgetPlans = Object.entries(store.budgets).map(([c, v]) => ({ id: crypto.randomUUID(), nome: c, categorie: [c], limit: v.limit || 0, alert: v.alert || 80 }));
 }
+// Migrazione etichette (semplificazione Necessità & Desideri): gli override
+// salvati col vecchio blocco "Obblighi" confluiscono in "Necessità".
+{ const s = store.settings, mig = migrateLabelOverrides(s.labelOverrides || {}); if (JSON.stringify(mig) !== JSON.stringify(s.labelOverrides || {})) store.settings = { ...s, labelOverrides: mig }; }
+
+// Migrazione categorie (v0.25): i vecchi nomi categoria di movimenti,
+// regole apprese, regole utente, budget, piani budget, ricorrenti, filtri
+// salvati e override etichette vengono rimappati sul nuovo set di
+// categorie. Le categorie personalizzate (customCats) non si toccano.
+// Gira una volta.
+if (!store.settings.catSetV25) {
+  const mapCat = migrateCategoryName;
+  store.tx = store.tx.map(t => (t && mapCat(t.category) !== t.category) ? { ...t, category: mapCat(t.category) } : t);
+  store.learned = Object.fromEntries(Object.entries(store.learned).map(([k, v]) => [k, mapCat(v)]));
+  store.rules = store.rules.map(r => (r && mapCat(r.category) !== r.category) ? { ...r, category: mapCat(r.category) } : r);
+  const mergedBudgets = {};
+  for (const [c, v] of Object.entries(load('budgets', '{}'))) {
+    const nc = mapCat(c), nv = typeof v === 'number' ? v : (v?.limit || 0);
+    mergedBudgets[nc] = Math.max(mergedBudgets[nc] || 0, nv);
+  }
+  if (Object.keys(mergedBudgets).length) localStorage.setItem('budgets', JSON.stringify(mergedBudgets));
+  store.budgetPlans = store.budgetPlans.map(b => b ? { ...b, nome: mapCat(b.nome), categorie: [...new Set((b.categorie || []).map(mapCat))] } : b);
+  store.recurrents = store.recurrents.map(r => (r && mapCat(r.categoria) !== r.categoria) ? { ...r, categoria: mapCat(r.categoria) } : r);
+  store.savedFilters = store.savedFilters.map(f => {
+    if (!f) return f;
+    try { const d = deserializeFilter(f.filter || f); if (d.category && mapCat(d.category) !== d.category) return { ...f, filter: { ...d, category: mapCat(d.category) } }; } catch { /* filtro illeggibile: intatto */ }
+    return f;
+  });
+  const s = store.settings, ov = s.labelOverrides || {}, nov = {};
+  for (const [c, v] of Object.entries(ov)) { const nc = mapCat(c); if (!(nc in nov)) nov[nc] = v; }
+  store.settings = { ...s, labelOverrides: nov, catSetV25: 1 };
+}
+
 // Migrazione automatica: ogni movimento appartiene sempre a un conto
 { const m = ensureAccounts(store.tx, store.accounts); if (m.changed) { store.accounts = m.accounts; store.tx = m.tx; } }
 
-const startDay = () => store.settings.startDay || 1;
+// v0.16: a ogni caricamento le regole apprese si riapplicano ai movimenti
+// non categorizzati a mano e gli abbonamenti vengono rilevati dallo
+// storico. Le scelte manuali (catManual/recManual) vincono sempre.
+{ const lr = applyLearnedRules(store.tx, store.learned); const rr = applyRecurringDetection(lr.tx); if (lr.changed || rr.marked) store.tx = rr.tx; }
+
+// Ciclo stipendio fisso (v0.22): il "mese" di Purrse va dal giorno 10 al
+// 9 del mese successivo, ancorato allo stipendio. Nessuna impostazione:
+// la costante è CYCLE_START_DAY in logic.js e vale per tutte le schermate
+// (Panoramica, Dashboard, Pianificazione, drill-down), così i totali
+// ripartono insieme a ogni stipendio.
+const startDay = () => CYCLE_START_DAY;
+// Tema (restyle 0.15): 'auto' segue il sistema via prefers-color-scheme,
+// 'light'/'dark' forzano la scelta con data-theme su <html> (CSS in style.css).
+const themePref = () => store.settings.theme || 'auto';
+const applyTheme = () => { const t = themePref(); if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; };
 const $ = s => document.querySelector(s);
 const num = (n, d = 2) => Math.abs(n).toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: 'always' });
 const eur = (n, d = 2) => `${n < 0 ? '−' : ''}${num(n, d)}€`;
@@ -75,7 +129,6 @@ const latestPeriod = () => {
 const S = {
   tab: 'dash',
   month: latestPeriod(),
-  byPct: false,
   q: '',
   fType: 'all',
   fCat: '',
@@ -91,7 +144,11 @@ const S = {
   accDraft: null,
   bpDraft: null,
   recDraft: null,
+  goalDraft: null,
   ndErr: '',
+  selectMode: false,
+  selectedIds: [],
+  savingFilter: false,
   bank: { state: 'idle', linked: false, bank: '', linkedAt: '', lastFetch: '', txCount: null, syncing: false, msg: '', confirmMigrate: false },
 };
 
@@ -107,16 +164,25 @@ const inMonth = m => scopedTx().filter(t => periodOf(t.date, startDay()) === m);
 const monthLabel = m => cap(new Date(m + '-15').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' }));
 const shiftM = (m, d) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1 + d, 15).toISOString().slice(0, 7); };
 
-// Statistiche: trasferimenti interni e movimenti con excludeFromStats sono esclusi
+// Statistiche: trasferimenti interni e movimenti con excludeFromStats sono esclusi.
+// Totali netti: i rimborsi (entrate con etichetta) non contano come entrate
+// e scalano dal totale speso, come in monthLabelTotals.
 const stats = m => {
   const all = inMonth(m), tx = all.filter(t => !isExcluded(t));
-  const earned = tx.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0);
-  const spent = tx.filter(t => t.amount < 0).reduce((s, t) => s - t.amount, 0);
+  const ov = labelOverrides();
+  const refunds = tx.filter(t => isRefund(t, ov)).reduce((s, t) => s + t.amount, 0);
+  const earned = tx.filter(t => t.amount > 0 && !isRefund(t, ov)).reduce((s, t) => s + t.amount, 0);
+  const spent = tx.filter(t => t.amount < 0).reduce((s, t) => s - t.amount, 0) - refunds;
   return { tx, earned, spent, rate: earned > 0 ? (earned - spent) / earned : 0 };
 };
+// Totale netto per categoria: uscite meno i rimborsi della stessa categoria.
 const spentBy = tx => {
   const by = {};
-  tx.filter(t => t.amount < 0 && !isExcluded(t)).forEach(t => by[t.category] = (by[t.category] || 0) - t.amount);
+  tx.filter(t => !isExcluded(t)).forEach(t => {
+    const a = Number(t.amount) || 0;
+    if (a < 0) by[t.category] = (by[t.category] || 0) - a;
+    else if (a > 0 && isRefund(t, labelOverrides())) by[t.category] = (by[t.category] || 0) - a;
+  });
   return Object.entries(by).sort((a, b) => b[1] - a[1]);
 };
 const download = (name, text, type = 'text/plain') => {
@@ -131,6 +197,21 @@ const nav = () => `<div>${[['dash', 'Dashboard', 'dash'], ['overview', 'Panorami
   .map(([k, l, i]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${icon(i, 24)}<span>${l}</span></button>`).join('')}</div>`;
 
 const brandHead = title => `<div class="top"><h1>${title}</h1><span class="brandmark"><span class="bico"><img src="icons/purrse-mascot.webp" alt=""></span>purrse</span></div>`;
+
+// Mascotte Purrse: la moneta d'oro con la zampa (icons/purrse-mascot.webp).
+// L'umore del mese arriva da mascotMood in logic.js e cambia la classe sul
+// contenitore: la CSS regola oscillazione e filtro in base all'umore.
+const mascotImg = (mood = 'neutra', size = 64) =>
+  `<span class="mascot mood-${mood}" role="img" aria-label="Mascotte Purrse"><img src="icons/purrse-mascot.webp" width="${size}" height="${size}" alt=""></span>`;
+
+// Umore del mese per la mascotte: obiettivo di risparmio di Necessità &
+// Desideri (ndData) + numero di budget in stato 'over' (budgetStatus).
+const monthMood = nd => mascotMood({
+  saved: nd.totals.saved,
+  saveGoal: nd.targets.save,
+  budgetsOver: store.budgetPlans.filter(b => budgetStatus(budgetSpent(b, scopedTx(), S.month, startDay()), b.limit, b.alert || 80).level === 'over').length,
+});
+const MOOD_TXT = { contenta: 'Alla grande!', neutra: 'In equilibrio', 'in-rosso': 'In riserva…' };
 
 // Filtri globali in alto: chip wallet globale («Tutti i conti») + chip periodo
 const topChips = () => {
@@ -170,14 +251,108 @@ function txSubtitle(t) {
   return parts.join(' · ');
 }
 
+// Hero conto (v0.26): carta gradiente con saldo grande e, sotto una
+// riga divisoria, «Puoi spendere ancora» ben visibile DENTRO la stessa
+// carta (fino alla v0.25 era una card separata sotto: la vecchia
+// spendableCard è confluita qui, la Previsione fine ciclo resta la card
+// di dettaglio separata). Il tocco apre lo stesso selettore conti della
+// chip in alto.
+const acctCard = () => {
+  const a = S.accountId ? accById(S.accountId) : null;
+  const bal = a ? accountBalance(a, store.tx) : totalBalance(store.accounts, store.tx);
+  let spend = '';
+  if (store.tx.length) {
+    const today = new Date().toISOString().slice(0, 10);
+    const accs = S.accountId ? [accById(S.accountId)] : store.accounts;
+    const txs = S.accountId ? scopedTx() : store.tx;
+    const fc = forecastMonthEnd(txs, store.recurrents, today, accs, labelOverrides(), CYCLE_START_DAY);
+    spend = `<div class="spendrow"><div class="slab">Puoi spendere ancora</div><div class="samt">${eur(fc.safeToSpend)}</div><div class="ssub">fino al ${fullDate(fc.cycleEnd)} · ≈ ${eur(fc.dailyQuota)} al giorno</div></div>`;
+  }
+  return `<button class="acctcard" data-pickacc="1" aria-label="Cambia conto"><span class="wm">purrse</span><div class="bal">${eur(bal)}</div><div class="pillrow"><span class="pill">${icon('wallet', 15)} ${esc(a ? a.name : 'Tutti i conti')}</span><span class="sub">${a ? esc(ACCOUNT_TYPES[a.type] || 'Conto') : 'Saldo totale'}</span></div>${spend}</button>`;
+};
+
+// Illustrazione obiettivo (v0.26): la mascotte Purrse in grande nella
+// banda superiore della card obiettivo.
+const goalArt = () => `<img src="icons/purrse-mascot.webp" width="104" height="104" alt="">`;
+
+// Card obiettivo risparmio (v0.26): banda con la mascotte in alto,
+// importo risparmiato grande, pill con l'umore del mese, traguardi a
+// check/lucchetto (25/50/75/100% dell'obiettivo) sopra la barra di
+// progresso e distanza dal prossimo obiettivo. L'obiettivo è quello di
+// Necessità & Desideri. Il tocco apre Pianificazione.
+const goalCard = () => {
+  const nd = ndData(), mood = monthMood(nd), target = nd.targets.save, saved = nd.savedReal;
+  const pct = target > 0 ? Math.min(100, Math.round(saved / target * 100)) : 0, left = target - saved;
+  const miles = [25, 50, 75, 100].map((m, i, arr) => {
+    const hit = target > 0 && saved >= target * m / 100;
+    const line = i < arr.length - 1 ? `<span class="mline${hit ? ' hit' : ''}"></span>` : '';
+    return `<span class="mile${hit ? ' hit' : ''}">${icon(hit ? 'check' : 'lock', 13)}</span>${line}`;
+  }).join('');
+  return `<button class="goalcard" data-tab="plan"><span class="gart">${goalArt()}</span><span class="ginfo"><span class="gamt">${num(saved, 0)}€</span><span class="glabel">Risparmio di ${monthLabel(S.month).toLowerCase()} · obiettivo ${num(target, 0)}€</span><span class="gpill">${MOOD_TXT[mood]}</span><span class="miles">${miles}</span><span class="bar"><i style="width:${pct}%;background:var(--grad)"></i></span><span class="gnext">${target <= 0 ? 'Obiettivo da impostare in Necessità &amp; Desideri' : left > 0 ? `Mancano ${num(left, 0)}€ al prossimo obiettivo` : 'Obiettivo raggiunto!'}</span></span></button>`;
+};
+
+// Card Previsione fine ciclo (v0.19, orizzonte ciclo da v0.22, sola
+// consultazione): saldo previsto alla fine del ciclo stipendio (il 9,
+// giorno prima del prossimo stipendio) e quanto si puo ancora spendere,
+// dalla funzione pura forecastMonthEnd su conti/movimenti del filtro
+// conto attivo.
+const forecastCard = () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const accs = S.accountId ? [accById(S.accountId)] : store.accounts;
+  const txs = S.accountId ? scopedTx() : store.tx;
+  const fc = forecastMonthEnd(txs, store.recurrents, today, accs, labelOverrides(), CYCLE_START_DAY);
+  return `<div class="card"><h3 style="font-weight:500;margin-bottom:6px">Previsione fine ciclo</h3>
+  <p class="hint">Saldo previsto al ${fullDate(fc.cycleEnd)}: <b class="${fc.forecast < 0 ? 'over' : ''}">${eur(fc.forecast)}</b></p></div>`;
+};
+
+// Sezione Avvisi (v0.20, sola consultazione): avvisi automatici calcolati
+// da smartAlerts() in logic.js — rinnovi entro 7 giorni, spese insolite e
+// movimenti grandi. Nessuna configurazione; se non ci sono avvisi la
+// sezione non appare. Gli avvisi budget restano in Pianificazione.
+const alertsCard = () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const alerts = smartAlerts(scopedTx(), store.recurrents, store.budgetPlans, today, labelOverrides(), startDay());
+  if (!alerts.length) return '';
+  const line = a => {
+    if (a.type === 'renewal') return `<p class="hint" style="margin:2px 0">\u{1F514} <b>${esc(a.name)}</b>: rinnovo il ${esc(a.date)} · ${eur(a.amount)}</p>`;
+    if (a.type === 'large') return `<p class="hint" style="margin:2px 0">\u26A0\uFE0F <b>${esc(a.name)}</b>: movimento grande ${eur(a.amount)} · ${esc(a.date)}</p>`;
+    return `<p class="hint" style="margin:2px 0">\u26A0\uFE0F <b>${esc(a.name)}</b>: spesa insolita ${eur(a.amount)} (${esc(a.category)}) · ${esc(a.date)}</p>`;
+  };
+  return `<div class="card"><h3 style="font-weight:500;margin-bottom:6px">Avvisi</h3>${alerts.map(line).join('')}</div>`;
+};
+
+// Blocchi per giorno in stile Dashboard: intestazione con la data e il
+// totale del giorno, poi una card per movimento (tocco → dettaglio).
+// Usati dalla Dashboard e dal drill-down di sezioni/categorie, così le
+// due liste sono identiche. L'elenco va passato già ordinato per data.
+function txDayBlocks(tx) {
+  const days = {};
+  tx.forEach(t => (days[t.date] ||= []).push(t));
+  return Object.entries(days).map(([d, list]) => {
+    const tot = dayTotal(list);
+    const dayLabel = cap(new Date(d + 'T12:00').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }));
+    const cards = list.map(t => {
+      const tr = isTransfer(t), muted = isExcluded(t);
+      const tile = tr ? badge('swap', '#8282a8', 38) : badge(cat(t.category).icon, cat(t.category).color, 38);
+      const unseenDot = t.seen === false ? '<span class="unseen-dot" title="Non visto"></span>' : '';
+      const starMark = t.starred ? ` <span style="color:var(--amber)" aria-label="Preferito">★</span>` : '';
+      const selMode = S.selectMode, isSel = selMode && S.selectedIds.includes(t.id);
+      return `<button class="txcard ${muted ? 'muted' : ''}${isSel ? ' selected' : ''}" ${selMode ? `data-selecttx="${esc(t.id)}"` : `data-tx="${esc(t.id)}"`}>
+        ${selMode ? `<span class="selbox" aria-hidden="true">${isSel ? '\u2611' : '\u2610'}</span>` : ''}${tile}
+        <span class="n"><span>${unseenDot}${esc(t.name || t.description)}${starMark}</span><small>${esc(txSubtitle(t))}</small></span>
+        <span class="a${t.amount > 0 ? ' inc' : ''}">${formatListAmount(t.amount)}</span>
+      </button>`;
+    }).join('');
+    return `<div class="day"><span>${dayLabel}</span><span>${tot === null ? '' : formatListAmount(tot)}</span></div>${cards}`;
+  }).join('');
+}
+
 function dash() {
   const allTags = [...new Set(store.tx.flatMap(t => t.tags || []))].sort();
   const hasFilters = S.q || S.fType !== 'all' || S.fCat || S.fTag || S.fStar || S.fUnseen;
   const tx = filterTx(inMonth(S.month), {
     q: S.q, type: S.fType, category: S.fCat, tag: S.fTag, starred: S.fStar, unseen: S.fUnseen,
   }).sort((a, b) => b.date.localeCompare(a.date));
-  const days = {};
-  tx.forEach(t => (days[t.date] ||= []).push(t));
 
   const filterBar = `<div class="fchips">
     <button class="fchip ${S.fType !== 'all' ? 'on' : ''}" data-pickfilter="type">${esc(TYPE_LABELS[S.fType] || 'Tipo')}</button>
@@ -188,39 +363,36 @@ function dash() {
     ${hasFilters ? `<button class="fchip" data-clearfilters="1">Azzera</button>` : ''}
   </div>`;
 
+  const savedFilters = Array.isArray(store.savedFilters) ? store.savedFilters : [];
+  const bulkBar = S.selectMode ? `<div class="bulkbar"><span><b>${S.selectedIds.length}</b> selezionati</span><button class="fchip" data-bulkcat="1">Categoria</button><button class="fchip" data-bulkseen="1">Segna come visti</button><button class="fchip" data-selectexit="1">Esci</button></div>` : '';
+  const savedBar = `<div class="fchips">
+    <button class="fchip ${S.selectMode ? 'on' : ''}" data-selectmode="1">${S.selectMode ? `Selezionati: ${S.selectedIds.length}` : 'Seleziona'}</button>
+    <button class="fchip" data-savefilter="1">Salva filtro</button>
+    ${savedFilters.map(f => `<span class="fchip savedf"><button class="savedf-apply" data-applyfilter="${esc(f.id)}">${esc(f.name)}</button><button class="savedf-del" data-delfilter="${esc(f.id)}" aria-label="Elimina filtro salvato">\u00D7</button></span>`).join('')}
+  </div>
+  ${S.savingFilter ? `<div class="fchips"><input class="search" id="sf-name" placeholder="Nome del filtro" style="flex:1;margin:0;min-width:140px"><button class="fchip on" data-savefilterconfirm="1">Salva</button><button class="fchip" data-savefiltercancel="1">Annulla</button></div>` : ''}
+  ${bulkBar}`;
+
   const emptyMsg = !store.tx.length
-    ? '<div class="empty">Nessun movimento salvato.<br>Premi <b>+</b> in basso per inserirne uno oppure vai su <b>Account → Importa</b> per caricare il file della banca.</div>'
+    ? `<div class="empty">${mascotImg('neutra', 76)}<br>Nessun movimento salvato.<br>Premi <b>+</b> in basso per inserirne uno oppure vai su <b>Account → Importa</b> per caricare il file della banca.</div>`
     : '<div class="empty">Nessun movimento in questo periodo con i filtri attivi.</div>';
 
-  const dayBlocks = Object.entries(days).map(([d, list]) => {
-    const tot = dayTotal(list);
-    const dayLabel = cap(new Date(d + 'T12:00').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }));
-    const cards = list.map(t => {
-      const tr = isTransfer(t), muted = isExcluded(t);
-      const tile = tr ? badge('swap', '#8282a8', 44) : badge(cat(t.category).icon, cat(t.category).color, 44);
-      const unseenDot = t.seen === false ? '<span class="unseen-dot" title="Non visto"></span>' : '';
-      const starMark = t.starred ? ` <span style="color:var(--amber)" aria-label="Preferito">★</span>` : '';
-      const lb = !tr && t.amount < 0 ? labelForCategory(t.category, labelOverrides()) : null;
-      const labChip = lb ? ` <span class="labchip ${lb}">${LABEL_NAMES[lb]}</span>` : '';
-      return `<button class="txcard ${muted ? 'muted' : ''}" data-tx="${esc(t.id)}">
-        ${tile}
-        <span class="n"><span>${unseenDot}${esc(t.name || t.description)}${starMark}</span><small>${esc(txSubtitle(t))}${labChip}</small></span>
-        <span class="a">${formatListAmount(t.amount)}</span>
-      </button>`;
-    }).join('');
-    return `<div class="day"><span>${dayLabel}</span><span>${tot === null ? '' : formatListAmount(tot)}</span></div>${cards}`;
-  }).join('');
+  const dayBlocks = txDayBlocks(tx);
 
-  return `${brandHead('Dashboard')}${topChips()}
+  return `${brandHead('Dashboard')}${topChips()}${acctCard()}${store.tx.length ? goalCard() : ''}${store.tx.length ? forecastCard() : ''}${store.tx.length ? alertsCard() : ''}
     <input class="search" id="q" placeholder="Cerca movimenti, tag o note" value="${esc(S.q)}">
     ${filterBar}
+    ${savedBar}
     ${dayBlocks || emptyMsg}
     <button class="fab" data-add="1" aria-label="Nuovo movimento">${icon('plus', 28)}</button>`;
 }
 
 /* ---------- Panoramica ---------- */
 function trendCard() {
-  const series = trendSeries(scopedTx(), S.month, 6, startDay());
+  // Il grafico resta per MESI SOLARI (startDay 1 esplicito): è un trend
+  // storico, non un totale del ciclo — diversamente da tutto il resto
+  // della Panoramica, che segue il ciclo stipendio.
+  const series = trendSeries(scopedTx(), S.month, 6, 1, labelOverrides());
   if (!series.some(x => x.earned || x.spent)) return '';
   const max = Math.max(1, ...series.flatMap(x => [x.earned, x.spent]));
   return `<div class="card"><div class="sec" style="margin:0 0 6px"><span style="font-size:17px;color:var(--t)">Andamento ultimi 6 mesi</span><span><span class="pos">■</span> entrate · <span class="over">■</span> uscite</span></div>
@@ -241,21 +413,41 @@ function compareCard() {
 function overview() {
   if (!store.tx.length) return `${brandHead('Panoramica')}<div class="empty">Nessun movimento.<br>Vai su <b>Account → Importa</b> per caricare il file della banca.</div>`;
   const { tx, earned, spent, rate } = stats(S.month), cats = spentBy(tx);
+  const catAvgs = categoryAverages(scopedTx(), S.month, 6, labelOverrides(), startDay());
+  // Budget del ciclo (v0.22): somma degli accrediti del datore di lavoro
+  // nel ciclo (pagatore configurato in Account → Impostazioni). Le
+  // percentuali delle categorie sono quote di questo budget; se nel
+  // ciclo non c'è ancora nessun accredito del datore, niente percentuali.
+  const budget = cycleBudget(scopedTx(), S.month, labelOverrides(), CYCLE_START_DAY, salaryPayer());
+  const range = cycleRange(S.month, CYCLE_START_DAY);
   const club = rate >= .1 ? Math.floor(rate * 10) * 10 : 0;
   let streak = 0; for (let m = S.month; stats(m).tx.length && stats(m).rate >= .1; m = shiftM(m, -1)) streak++;
-  const rows = [['Entrate', earned, true], ...cats.map(([c, v]) => [c, v, false])];
-  if (S.byPct) rows.sort((a, b) => b[1] - a[1]);
+  // TUTTE le categorie (v0.22), anche senza movimenti nel ciclo (0,00 € e
+  // 0%): prima quelle con un totale nel ciclo (ordine di spentBy,
+  // decrescente), poi le altre nell'ordine dell'elenco categorie.
+  const present = new Set(cats.map(([c]) => c));
+  const rows = [['Entrate', earned, true],
+    ...cats.map(([c, v]) => [c, v, false]),
+    ...Object.keys(CATEGORIES).filter(c => !present.has(c)).map(c => [c, 0, false])];
   return `${brandHead('Panoramica')}${topChips()}
+  <p class="hint" style="margin:0 2px 10px">Ciclo stipendio: ${fullDate(range.start)} – ${fullDate(range.end)}</p>
   <div class="rings">
-    <div class="ringbox">${ring(cats, '')}<div class="ringc"><span class="s">−</span><b>${num(spent, 0)}€</b><small>spesi</small></div></div>
-    <div class="ringbox" style="filter:drop-shadow(0 0 8px #f7a10355)">${ring([['Stipendio', 1]], '#f7a103')}<div class="ringc"><span class="s">+</span><b>${num(earned, 0)}€</b><small>guadagnati</small></div></div>
+    <div class="ringbox">${ring(cats.filter(([, v]) => v > 0), '')}<div class="ringc"><span class="s">−</span><b>${num(spent, 0)}€</b><small>spesi</small></div></div>
+    <div class="ringbox" style="filter:drop-shadow(0 0 8px #2e86c855)">${ring([['Stipendio', 1]], '#2e86c8')}<div class="ringc"><span class="s">+</span><b>${num(earned, 0)}€</b><small>guadagnati</small></div></div>
   </div>
   <div class="card total">Totale: <b class="${earned - spent >= 0 ? '' : 'over'}">${sgn(earned - spent)}</b></div>
   <button class="card rate" data-tab="plan"><span class="bd"><span>${icon('award', 17)}${club}%</span><span>${icon('fire', 17)}${streak}</span></span><span>Tasso di risparmio</span><b>${Math.round(rate * 100)}%</b></button>
   ${compareCard()}${trendCard()}
-  <div class="sec"><span>Categoria</span><span><span data-pct="1" style="${S.byPct ? 'color:var(--p)' : ''};cursor:pointer">%</span> / <b data-pct="0" style="${S.byPct ? 'color:var(--m)' : ''}">Importo</b></span></div>
-  <div class="list">${rows.map(([c, v, inc]) => `<div class="row">${inc ? badge('briefcase', '#f7a103', 40) : badge(cat(c).icon, cat(c).color, 40)}
-    <span class="n"><span>${c}</span></span><span class="a">${S.byPct ? Math.round(v / (inc ? earned : spent || 1) * 100) + '%' : (inc ? '+' : '−') + num(v) + '€'}</span></div>`).join('')}</div>`;
+  <div class="sec"><span>Categoria</span><span>${budget > 0 ? `Budget del ciclo: ${num(budget, 0)}€` : 'Budget del ciclo: —'}</span></div>
+  <div class="list">${rows.map(([c, v, inc]) => {
+    // Importo e percentuale INSIEME (v0.22): la % è la quota della
+    // categoria sul budget del ciclo (accrediti del datore). Per le Entrate
+    // niente percentuale: sotto il nome c'è il dettaglio del budget.
+    if (inc) return `<div class="row">${badge('briefcase', '#2e86c8', 40)}<span class="n"><span>${c}</span>${budget > 0 ? `<small>di cui ${num(budget)}€ di stipendio</small>` : ''}</span><span class="a">+${num(v)}€</span></div>`;
+    const share = budgetShare(v, budget);
+    const small = [share !== null ? `${Math.round(share)}% del budget` : '', catAvgs[c] !== undefined ? `≈ ${num(catAvgs[c])}€/mese` : '', 'Elenco acquisti'].filter(Boolean).join(' · ');
+    return `<button class="row" data-catdetail="${esc(c)}">${badge(cat(c).icon, cat(c).color, 40)}<span class="n"><span>${esc(c)}</span>${small ? `<small>${small}</small>` : ''}</span><span class="a">${v < 0 ? '+' : '−'}${num(v)}€</span><span aria-hidden="true" style="color:var(--m);font-size:20px">›</span></button>`;
+  }).join('')}</div>`;
 }
 
 /* ---------- Pianificazione: risparmi, budget, ricorrenti ---------- */
@@ -267,6 +459,11 @@ const splitPct = () => {
 };
 const labelOverrides = () => store.settings.labelOverrides || {};
 
+// Pagatore dello stipendio configurato dall'utente (Account →
+// Impostazioni): gli accrediti da questo nome formano il budget del
+// ciclo (v0.22). Vuoto = nessun budget automatico.
+const salaryPayer = () => String(store.settings.salaryPayer || '').trim().toLowerCase();
+
 // Dati della schermata Necessità & Desideri per il mese corrente: totali per
 // etichetta, obiettivi in euro dalle percentuali e risparmio reale.
 const ndData = () => {
@@ -274,25 +471,35 @@ const ndData = () => {
   const targets = splitTargets(totals.income, splitPct());
   return {
     totals, targets,
-    fixedSpent: totals.labels.obblighi + totals.labels.necessita,
-    funSpent: totals.labels.desideri,
+    necSpent: totals.labels.necessita,
+    desSpent: totals.labels.desideri,
     savedReal: Math.max(0, totals.saved),
   };
 };
 
 // Blocco con barra obiettivo/reale (barra di avanzamento budget).
-function ndBlock(title, real, target, color, realNote, overNote) {
-  const p = target > 0 ? Math.min(100, real / target * 100) : 0;
-  const left = target - real;
-  return `<div class="brow" style="cursor:default"><div class="h"><span>${title}</span><b>${num(target, 0)}€</b></div><div class="bar"><i style="width:${p}%;background:${color}"></i></div>
-  <div class="s"><span>${num(real)}€ ${realNote}</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span></div></div>`;
+// Con drill ('necessita' | 'desideri') il blocco diventa un pulsante:
+// il tocco apre l'elenco dei movimenti che compongono l'importo.
+function ndBlock(title, real, target, color, realNote, overNote, drill) {
+  // Importi sempre con i centesimi e differenza calcolata sui valori
+  // mostrati (prima arrotondati al centesimo): niente arrotondamenti
+  // nascosti tra obiettivo visualizzato e scostamento.
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  const shownReal = r2(real), shownTarget = r2(target);
+  const p = shownTarget > 0 ? Math.min(100, shownReal / shownTarget * 100) : 0;
+  const left = r2(shownTarget - shownReal);
+  const inner = `<div class="h"><span>${title}</span><b>${num(shownTarget)}€</b></div><div class="bar"><i style="width:${p}%;background:${color}"></i></div>
+  <div class="s"><span>${num(shownReal)}€ ${realNote}</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span></div>`;
+  return drill
+    ? `<button class="brow" data-labeldetail="${drill}">${inner}</button>`
+    : `<div class="brow" style="cursor:default">${inner}</div>`;
 }
 
 const ndBlocks = nd => `
   ${ndBlock('Risparmio', nd.savedReal, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo')}
-  ${ndBlock('Spese fisse', nd.fixedSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget')}
-  ${ndBlock('Spese a piacere', nd.funSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget')}
-  <div class="ndnote"><span>Senza etichetta (Bonifici, Altro)</span><span>${num(nd.totals.unlabeled)}€</span></div>`;
+  ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita')}
+  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri')}
+  <button class="ndnote" data-labeldetail="unlabeled"><span>Senza etichetta (Bonifici, Altro)</span><span>${num(nd.totals.unlabeled)}€</span></button>`;
 
 function savingsClub() {
   const months = [...new Set(store.tx.map(t => periodOf(t.date, startDay())))].sort().filter(m => m <= S.month).slice(-10);
@@ -304,12 +511,34 @@ function savingsClub() {
   <div class="card"><div class="bars">${rates.map(([m, r]) => `<div>${Math.round(r * 100)}%<i style="height:${r / max * 100 * .72}%"></i><span>${new Date(m + '-15').toLocaleDateString('it-IT', { month: 'short' }).replace('.', '')}</span></div>`).join('')}</div></div>`;
 }
 
+// Sezione Abbonamenti (v0.19, sola consultazione): totali mensile/annuale
+// ed elenco per prossimo rinnovo, dalla funzione pura subscriptions().
+function subsSection() {
+  const today = new Date().toISOString().slice(0, 10);
+  const subs = subscriptions(scopedTx(), store.recurrents, today);
+  const items = subs.items.filter(x => x.amount < 0);
+  if (!items.length) return `<div class="card"><p class="hint">Nessun abbonamento rilevato: Purrse li riconosce da solo dai movimenti ricorrenti.</p></div>`;
+  return `<div class="card"><div class="bhero"><div><b>${num(subs.totalMonthly)}€</b><small>al mese</small></div><div style="text-align:right"><b>${num(subs.totalAnnual)}€</b><small>all'anno</small></div></div>
+  <div class="list bare">${items.map(x => `<div class="row">${badge(cat(x.category || 'Tempo libero').icon, cat(x.category || 'Tempo libero').color, 40)}<span class="n"><span>${esc(x.name)}</span><small>${esc(x.cadence)} · prossimo: ${fullDate(x.nextDate)}</small></span><span class="a">${eur(Math.abs(x.amount))}</span></div>`).join('')}</div></div>`;
+}
+
+// Sezione Categorie di Pianificazione (v0.24): come in Panoramica, ogni
+// categoria del ciclo corrente rimanda all'elenco dei suoi singoli
+// acquisti/movimenti (data, nome ripulito, importo) tramite lo stesso
+// drill-down sectionMovements (data-catdetail → sectionListScreen),
+// stessa sorgente dati (scopedTx/stats sul ciclo) e stesso periodo.
+function planCategories() {
+  const cats = spentBy(stats(S.month).tx);
+  if (!cats.length) return '<div class="card"><p class="hint">Nessun acquisto in questo ciclo: quando arrivano i movimenti, qui trovi l\'elenco degli acquisti per categoria.</p></div>';
+  return `<div class="list">${cats.map(([c, v]) => `<button class="row" data-catdetail="${esc(c)}">${badge(cat(c).icon, cat(c).color, 40)}<span class="n"><span>${esc(c)}</span><small>Elenco acquisti del ciclo</small></span><span class="a">${v < 0 ? '+' : '−'}${num(v)}€</span><span aria-hidden="true" style="color:var(--m);font-size:20px">›</span></button>`).join('')}</div>`;
+}
+
 function plan() {
   const nd = ndData();
-  const ndSection = `<div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Necessità &amp; Desideri</span><b data-nd="1">Gestisci</b></div>
+  const ndSection = `<div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Necessità &amp; Desideri</span></div>
   <div class="card"><div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate del mese</small></div><div style="text-align:right"><b>${num(nd.savedReal)}€</b><small>risparmiati finora</small></div></div>
   <div class="list bare">${ndBlocks(nd)}</div>
-  <button class="btn sec2" data-nd="1">Percentuali ed etichette</button></div>`;
+  <button class="btn sec2" data-ndset="1">Modifica</button></div>`;
 
   // Budget come entità (PR 3): nome, una o più categorie, importo mensile, soglia di avviso
   const plans = store.budgetPlans, spentOf = b => budgetSpent(b, scopedTx(), S.month, startDay());
@@ -317,38 +546,52 @@ function plan() {
   const R = 44, C = 2 * Math.PI * R;
   const budCats = new Set(plans.flatMap(b => b.categorie || []));
   const days = new Date(+S.month.slice(0, 4), +S.month.slice(5), 0).getDate(), cum = Array(days + 1).fill(0);
-  scopedTx().filter(t => t.amount < 0 && !isExcluded(t) && periodOf(t.date, startDay()) === S.month && budCats.has(t.category)).forEach(t => cum[+t.date.slice(8)] -= t.amount);
+  scopedTx().filter(t => !isExcluded(t) && periodOf(t.date, startDay()) === S.month && budCats.has(t.category)).forEach(t => cum[+t.date.slice(8)] -= t.amount);
   for (let i = 1; i <= days; i++) cum[i] += cum[i - 1];
   const mx = Math.max(totalB, ...cum, 1), pts = cum.slice(1).map((v, i) => `${i / (days - 1) * 300},${100 - v / mx * 90}`).join(' ');
   const alerts = plans.map(b => ({ b, s: spentOf(b), st: budgetStatus(spentOf(b), b.limit, b.alert || 80) })).filter(x => x.st.level !== 'ok');
   const alertBox = alerts.length ? `<div class="card alertbox">${alerts.map(x => `<p class="hint" style="margin:2px 0"><b class="over">Budget ${esc(x.b.nome)}:</b> ${x.st.level === 'over' ? `superato di ${eur(-x.st.left)}` : `hai usato il ${Math.round(x.st.pct)}% (soglia di avviso ${x.b.alert || 80}%)`} · ${num(x.s)}€ spesi su ${num(x.b.limit, 0)}€.</p>`).join('')}</div>` : '';
   const budgets = plans.length ? `<div class="card"><div class="bhero"><div><b>${num(totalS)}€</b><small>spesi</small></div>
-    <div class="mini"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="#8883" stroke-width="10"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="${totalS > totalB ? '#ff2e88' : '#00e5ff'}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * pctB / 100} ${C}"/></svg><span>${pctB}%</span></div>
+    <div class="mini"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="#8883" stroke-width="10"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="${totalS > totalB ? '#ff2e88' : '#7c3aed'}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * pctB / 100} ${C}"/></svg><span>${pctB}%</span></div>
     <div style="text-align:right"><b>${num(totalB, 0)}€</b><small>budget totale</small></div></div>
-    <svg viewBox="0 0 300 110" style="width:100%;margin-top:12px"><line x1="0" x2="300" y1="${100 - totalB / mx * 90}" y2="${100 - totalB / mx * 90}" stroke="#00e5ff" stroke-dasharray="4 5"/><polygon points="0,110 ${pts} 300,110" fill="#00e5ff" opacity=".12"/><polyline points="${pts}" fill="none" stroke="#00e5ff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg></div>
-    <div class="list bare">${plans.map(b => { const s = spentOf(b), st = budgetStatus(s, b.limit, b.alert || 80), left = st.left, p = Math.min(100, st.pct), c = left < 0 ? '#ff2e88' : st.level === 'warn' ? '#ffb020' : '#00e5ff';
+    <svg viewBox="0 0 300 110" style="width:100%;margin-top:12px"><line x1="0" x2="300" y1="${100 - totalB / mx * 90}" y2="${100 - totalB / mx * 90}" stroke="#7c3aed" stroke-dasharray="4 5"/><polygon points="0,110 ${pts} 300,110" fill="#7c3aed" opacity=".12"/><polyline points="${pts}" fill="none" stroke="#7c3aed" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg></div>
+    <div class="list bare">${plans.map(b => { const s = spentOf(b), st = budgetStatus(s, b.limit, b.alert || 80), left = st.left, p = Math.min(100, st.pct), c = left < 0 ? '#ff2e88' : st.level === 'warn' ? '#ffb020' : '#7c3aed';
       const first = (b.categorie || [])[0] || 'Altro', extra = (b.categorie || []).length > 1 ? ` +${b.categorie.length - 1}` : '';
       return `<button class="brow" data-budplan="${esc(b.id)}"><div class="h">${badge(cat(first).icon, cat(first).color, 34)}<span>${esc(b.nome)}${extra}</span><b>${num(b.limit, 0)}€</b></div><div class="bar" style="${left < 0 ? 'background:var(--rl)' : ''}"><i style="width:${p}%;background:${c}"></i></div>
-      <div class="s"><span>${num(s)}€ spesi</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? 'oltre il budget' : 'sotto il budget'}</span></div></button>`; }).join('')}</div>` : '<div class="card"><p class="hint">Nessun budget. Aggiungine uno per tenere sotto controllo una o più categorie.</p></div>';
+      <div class="s"><span>${num(s)}€ spesi</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? 'oltre il budget' : 'sotto il budget'}</span></div></button>`; }).join('')}</div>` : '';
+  // Sezione Budget (v0.24): mostrata solo se esistono budget reali.
+  // Da vuota mostrava il blocco manuale «Nessun budget…» sotto
+  // Necessità & Desideri attivi: contraddittorio, perché il budget
+  // dell'app è quello automatico di Necessità & Desideri. Via il blocco
+  // vuoto; con budget reali la sezione resta com'era.
+  const budgetSection = plans.length ? `<div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Budget</span><b data-addbudplan="1">+ Aggiungi</b></div>${alertBox}${budgets}` : '';
 
   // Ricorrenti come entità (PR 3): lo stato "pagata" si deduce dai movimenti reali
   const recs = store.recurrents.filter(r => r.attiva !== false);
-  const sts = recs.map(r => ({ r, st: recurringStatus(r, scopedTx(), S.month, startDay()) }));
+  // Una-tantum: recurringStatus le rende applicable solo nel mese della loro data.
+  const sts = recs.map(r => ({ r, st: recurringStatus(r, scopedTx(), S.month, startDay()) })).filter(x => x.st.applicable !== false);
   const paid = sts.filter(x => x.st.paid && x.r.amount < 0).reduce((s, x) => s - x.r.amount, 0);
   const toPay = sts.filter(x => !x.st.paid && x.r.amount < 0).reduce((s, x) => s - x.r.amount, 0);
   const pctR = paid + toPay > 0 ? Math.round(paid / (paid + toPay) * 100) : 0;
   const balNow = S.accountId ? accountBalance(accById(S.accountId), store.tx) : totalBalance(store.accounts, store.tx);
   const groups = {}; sts.forEach(x => (groups[cat(x.r.categoria).group] ||= []).push(x));
   const recur = sts.length ? `<div class="card"><div class="bhero"><div><b>${num(paid)}€</b><small>già pagati</small></div>
-    <div class="mini"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="#8883" stroke-width="10"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="#00e5ff" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * pctR / 100} ${C}"/></svg><span>${pctR}%</span></div>
+    <div class="mini"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="#8883" stroke-width="10"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="#7c3aed" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * pctR / 100} ${C}"/></svg><span>${pctR}%</span></div>
     <div style="text-align:right"><b>${num(toPay)}€</b><small>da pagare</small></div></div>
     <div class="ndnote"><span>Saldo dopo le ricorrenti</span><span><b style="color:var(--t)">${eur(balNow - toPay)}</b></span></div></div>` +
-    Object.entries(groups).map(([g, l]) => { const gt = l.reduce((s, x) => s - Math.min(0, x.r.amount), 0), gp = l.filter(x => x.st.paid).reduce((s, x) => s - Math.min(0, x.r.amount), 0); return `<div class="sec"><span>${g}</span><span>${num(gp)}/${num(gt)}€</span></div><div class="list">${l.sort((a, b) => a.st.expectedDate.localeCompare(b.st.expectedDate)).map(x => `<button class="row" data-rec="${esc(x.r.id)}">${badge(cat(x.r.categoria).icon, cat(x.r.categoria).color, 44)}<span class="n"><span>${esc(x.r.nome)}</span><small>${x.st.paid ? 'Pagata: ' : 'Previsto: '}${+x.st.expectedDate.slice(8)} ${new Date(S.month + '-15').toLocaleDateString('it-IT', { month: 'long' })}</small></span><span class="a">${formatListAmount(x.r.amount)}</span>${x.st.paid ? `<span class="chk">${icon('check', 20)}</span>` : ''}</button>`).join('')}</div>`; }).join('')
+    Object.entries(groups).map(([g, l]) => { const gt = l.reduce((s, x) => s - Math.min(0, x.r.amount), 0), gp = l.filter(x => x.st.paid).reduce((s, x) => s - Math.min(0, x.r.amount), 0); return `<div class="sec"><span>${g}</span><span>${num(gp)}/${num(gt)}€</span></div><div class="list">${l.sort((a, b) => a.st.expectedDate.localeCompare(b.st.expectedDate)).map(x => `<button class="row" data-rec="${esc(x.r.id)}">${badge(cat(x.r.categoria).icon, cat(x.r.categoria).color, 44)}<span class="n"><span>${esc(x.r.nome)}</span><small>${x.st.cadence === 'once' ? `Una-tantum · ${x.st.paid ? 'Pagata' : x.st.overdue ? 'Scaduta' : 'Prevista'}: ${fullDate(x.st.expectedDate)}` : `${x.st.paid ? 'Pagata: ' : 'Previsto: '}${+x.st.expectedDate.slice(8)} ${new Date(S.month + '-15').toLocaleDateString('it-IT', { month: 'long' })}`}</small></span><span class="a">${formatListAmount(x.r.amount)}</span>${x.st.paid ? `<span class="chk">${icon('check', 20)}</span>` : ''}</button>`).join('')}</div>`; }).join('')
     : '<div class="card"><p class="hint">Nessuna ricorrente. Aggiungi affitto, abbonamenti e bollette fisse: Purrse deduce da solo se risultano già pagate dai movimenti del mese.</p></div>';
+  // Obiettivi di risparmio nominativi (v0.21): sola consultazione qui,
+  // contributi manuali dall'editor dell'obiettivo. Non sono movimenti.
+  const goalList = Array.isArray(store.goals) ? store.goals : [];
+  const goalsSec = goalList.length ? `<div class="card"><div class="list bare">${goalList.map(g => { const pr = goalProgress(g); return `<button class="brow" data-goal="${esc(g.id)}"><div class="h"><span>${esc(g.nome)}</span><b>${num(pr.target, 0)}€</b></div><div class="bar"><i style="width:${pr.pct}%;background:#7c3aed"></i></div><div class="s"><span>${num(pr.saved)}€ salvati</span><span>${Math.round(pr.pct)}% · restano ${num(pr.remaining)}€</span></div></button>`; }).join('')}</div></div>` : '<div class="card"><p class="hint">Nessun obiettivo. Creane uno: nome e importo, poi aggiungi i risparmi a mano quando vuoi.</p></div>';
   return `${brandHead('Pianificazione')}${topChips()}${savingsClub()}
   ${ndSection}
-  <div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Budget</span><b data-addbudplan="1">+ Aggiungi</b></div>${alertBox}${budgets}
-  <div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Ricorrenti</span><b data-addrec="1">+ Aggiungi</b></div>${recur}`;
+  <div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Categorie</span></div>${planCategories()}
+  ${budgetSection}
+  <div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Ricorrenti</span><b data-addrec="1">+ Aggiungi</b></div>${recur}
+  <div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Obiettivi</span><b data-addgoal="1">+ Aggiungi</b></div>${goalsSec}
+  <div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Abbonamenti</span></div>${subsSection()}`;
 }
 
 /* ---------- Account ---------- */
@@ -418,25 +661,21 @@ function account() {
   <div class="bhero" style="margin-top:8px"><span>Patrimonio netto</span><b>${eur(saldo + assetsTot)}</b></div>
   <input id="a-name" placeholder="Nome (es. Casa, Fondo pensione, Mutuo)"><input id="a-amt" inputmode="decimal" placeholder="Valore (€, negativo se è un debito)"><button class="btn sec2" id="add-asset">Aggiungi voce</button></div>
   <div class="card"><h3 style="font-weight:500;margin-bottom:6px">Impostazioni</h3>
-  <p class="hint">Giorno di inizio del mese (per esempio il giorno dello stipendio): i movimenti prima di quel giorno contano nel mese precedente.</p>
-  <select id="s-day">${Array.from({ length: 28 }, (_, i) => i + 1).map(d => `<option value="${d}"${d === startDay() ? ' selected' : ''}>Il mese inizia il giorno ${d}</option>`).join('')}</select>
-  <button class="kvrow act" data-togglesound="1" role="switch" aria-checked="${store.sound}"><span class="kl">Suono di avvio</span><span class="kv"><span class="sw ${store.sound ? 'on' : ''}"></span></span></button></div>
-  <div class="card"><h3 style="font-weight:500;margin-bottom:6px">Categorizzazione intelligente</h3>
-  <p class="hint">Le correzioni manuali e le regole qui sotto valgono subito e offline. Per gli esercenti sconosciuti in "Altro" puoi attivare Gemini AI (chiave salvata solo su questo dispositivo).</p>
-  <input id="ai-key" type="password" placeholder="Gemini API Key (facoltativa)" value="${esc(store.aiKey)}">
-  <label class="row" style="padding:6px 0;border:0;gap:10px;cursor:pointer"><input id="ai-auto" type="checkbox"${store.aiAuto ? ' checked' : ''} style="width:auto;margin:0"><span class="n" style="font-size:14px">Classifica automaticamente dopo l'import</span></label>
-  <button class="btn sec2" id="ai-run">Classifica ${store.tx.filter(t => t.category === 'Altro' && !isTransfer(t)).length} movimenti in "Altro" con AI</button>
-  <p class="hint" id="ai-msg" style="margin-top:8px"></p>
-  <h4 style="font-weight:500;margin:14px 0 6px;font-size:15px">Regole personalizzate</h4>
-  <div class="list" style="box-shadow:none;padding:0;margin-bottom:8px">${store.rules.map((r, i) => `<div class="row"><span class="n"><span>"${esc(r.pattern)}" → <b>${esc(r.category)}</b></span></span><button class="iconbtn" data-delrule="${i}" aria-label="Elimina regola">✕</button></div>`).join('') || '<p class="hint">Nessuna regola personalizzata.</p>'}</div>
-  <input id="r-pat" placeholder="Se contiene (es. amazon, palestra)"><select id="r-cat">${catOptions('Shopping')}</select><button class="btn sec2" id="add-rule">Aggiungi regola</button></div>
-  <div class="card"><h3 style="font-weight:500;margin-bottom:6px">Categorie personalizzate</h3>
-  <div class="list" style="box-shadow:none;padding:0;margin-bottom:8px">${Object.keys(store.customCats).map(c => `<div class="row">${badge('dots', store.customCats[c].color, 34)}<span class="n"><span>${esc(c)}</span></span><button class="iconbtn" data-delcat="${esc(c)}" aria-label="Elimina categoria">✕</button></div>`).join('') || '<p class="hint">Nessuna categoria personalizzata.</p>'}</div>
-  <input id="c-name" placeholder="Nome della categoria"><select id="c-color">${PALETTE.map(c => `<option value="${c}">${c}</option>`).join('')}</select><button class="btn sec2" id="add-cat">Crea categoria</button></div>
-  <div class="card"><h3 style="font-weight:500;margin-bottom:6px">Esporta e backup</h3>
-  <button class="btn sec2" id="exp-csv">Esporta movimenti (CSV)</button><button class="btn sec2" id="exp-json">Scarica backup completo (JSON)</button>
-  <input id="bk-file" type="file" accept=".json,application/json" hidden><button class="btn sec2" id="imp-json">Ripristina da backup</button></div>
-  <div class="card"><h3 style="font-weight:500;margin-bottom:6px">Dati</h3><button class="btn sec2" id="recat">Ricalcola categorie</button><button class="btn danger" id="wipe">Cancella tutti i dati</button></div>
+  <p class="hint">Il mese di Purrse segue lo stipendio: ogni ciclo inizia il giorno <b>10</b> e finisce il 9 del mese dopo. Totali, categorie e budget ripartono a ogni stipendio; lo storico resta tutto, non si cancella niente.</p>
+  <div class="sec" style="margin:14px 0 8px"><span>Tema</span></div>
+  <div class="seg" style="margin-bottom:6px"><button class="${themePref() === 'auto' ? 'on' : ''}" data-theme="auto">Auto</button><button class="${themePref() === 'light' ? 'on' : ''}" data-theme="light">Chiaro</button><button class="${themePref() === 'dark' ? 'on' : ''}" data-theme="dark">Scuro</button></div>
+  <p class="hint" style="margin-bottom:10px">Auto segue il tema del telefono: chiaro di giorno, scuro di notte.</p>
+  <div class="sec" style="margin:14px 0 8px"><span>Pagatore dello stipendio</span></div>
+  <p class="hint" style="margin-bottom:8px">Nome del datore di lavoro come compare nei movimenti della banca: gli accrediti da quel pagatore formano il budget del ciclo e le percentuali in Panoramica. Resta salvato solo su questo dispositivo.</p>
+  <input id="set-payer" type="text" placeholder="Es. Azienda S.p.A." value="${esc(store.settings.salaryPayer || '')}">
+  <button class="btn sec2" id="save-payer">Salva pagatore</button>
+  </div>
+  <div class="card"><h3 style="font-weight:500;margin-bottom:6px">Utilità</h3>
+  <button class="kvrow act" id="exp-csv"><span class="kl">Esporta movimenti (CSV)</span></button>
+  <button class="kvrow act" id="exp-json"><span class="kl">Scarica backup completo (JSON)</span></button>
+  <input id="bk-file" type="file" accept=".json,application/json" hidden><button class="kvrow act" id="imp-json"><span class="kl">Ripristina da backup</span></button>
+  <button class="kvrow act" id="recat"><span class="kl">Ricalcola categorie</span></button>
+  <button class="kvrow act danger" id="wipe"><span class="kl">Cancella tutti i dati</span></button></div>
   <p class="hint" style="text-align:center;margin-top:18px">${store.tx.length} movimenti salvati</p>`;
 }
 
@@ -468,14 +707,16 @@ function txDetailScreen(id) {
   <div class="dhero">
     ${heroTile}
     <div class="dname">${esc(t.name || t.description)}</div>
-    <div class="damt">${formatListAmount(t.amount)}</div>
+    <div class="damt${t.amount > 0 ? ' inc' : ''}">${formatListAmount(t.amount)}</div>
     ${pills.length ? `<div class="dpills">${pills.map(p => `<span class="dpill">${esc(p)}</span>`).join('')}</div>` : ''}
   </div>
 
   <div class="kvlist">
     <div class="kvrow"><span class="kl">Valuta</span><span class="kv"><span>${esc(t.currency)}</span></span></div>
     <div class="kvrow"><span class="kl">Data</span><span class="kv"><span>${fullDate(t.date)}</span></span></div>
-    <div class="kvrow"><span class="kl">Categoria</span><span class="kv">${tr ? badge('swap', '#8282a8', 26) : badge(cat(t.category).icon, cat(t.category).color, 26)}<span>${esc(tr ? 'Trasferimento interno' : t.category)}</span></span></div>
+    ${tr
+      ? `<div class="kvrow"><span class="kl">Categoria</span><span class="kv">${badge('swap', '#8282a8', 26)}<span>Trasferimento interno</span></span></div>`
+      : `<button class="kvrow act" data-pickdetailcat="${esc(t.id)}"><span class="kl">Categoria</span><span class="kv">${badge(cat(t.category).icon, cat(t.category).color, 26)}<span>${esc(t.category)}</span><span class="chev">${icon('chev', 20)}</span></span></button>`}
     <div class="kvrow"><span class="kl">Wallet</span><span class="kv">${badge(acc?.type === 'cash' ? 'money' : 'wallet', '#6e349c', 26)}<span>${esc(acc?.name || 'Conto')}</span></span></div>
     <div class="kvrow"><span class="kl">Dettagli grezzi</span><span class="kv raw"><span>${esc(t.description || t.name || '')}</span></span></div>
   </div>
@@ -505,16 +746,19 @@ function openTxForm(txId) {
     if (!raw) return;
     const acc = accById(raw.accountId);
     const t = normalizeTx(raw, acc?.currency || 'EUR');
+    const peer = transferPeerOf(store.tx, t);
     S.draft = {
       mode: 'edit',
       id: t.id,
-      kind: t.amount < 0 ? 'expense' : 'income',
+      kind: isTransfer(t) ? 'transfer' : t.amount < 0 ? 'expense' : 'income',
       isTransfer: isTransfer(t),
+      destAccountId: peer ? (t.amount < 0 ? peer.accountId : t.accountId) : '',
+      transferPeerId: peer?.id || '',
       amountStr: fmtAmt(Math.abs(t.amount)),
       name: t.name || t.description,
       date: t.date,
       category: t.category,
-      accountId: t.accountId || acc?.id || 'default',
+      accountId: peer && t.amount >= 0 ? peer.accountId : t.accountId || acc?.id || 'default',
       tags: [...t.tags],
       note: t.note,
       starred: t.starred,
@@ -530,6 +774,8 @@ function openTxForm(txId) {
       id: null,
       kind: 'expense',
       isTransfer: false,
+      destAccountId: '',
+      transferPeerId: '',
       amountStr: '',
       name: '',
       date: new Date().toISOString().slice(0, 10),
@@ -559,6 +805,7 @@ function txFormScreen() {
   <div class="seg">
     <button class="${d.kind === 'expense' ? 'on' : ''}" data-dfkind="expense">Spesa −</button>
     <button class="${d.kind === 'income' ? 'on' : ''}" data-dfkind="income">Entrata +</button>
+    <button class="${d.kind === 'transfer' ? 'on' : ''}" data-dfkind="transfer">Trasferimento</button>
   </div>
   <div class="kvlist">
     <label class="kvrow act" for="df-name"><span class="kl">Nome</span><span class="kv"><input class="inline" id="df-name" placeholder="Esercente o descrizione" value="${esc(d.name)}"></span></label>
@@ -572,8 +819,10 @@ function txFormScreen() {
 
   <div class="kvlist">
     <button class="kvrow act" data-pickdate="1"><span class="kl">Data</span><span class="kv"><span>${fullDate(d.date)}</span><span class="chev">${icon('chev', 20)}</span></span></button>
-    <button class="kvrow act" data-pickdraft="cat"><span class="kl">Categoria</span><span class="kv"><span id="df-catbadge">${badge(cat(d.category).icon, cat(d.category).color, 26)}</span><span id="df-catlbl">${esc(d.category)}</span><span class="chev">${icon('chev', 20)}</span></span></button>
-    <button class="kvrow act" data-pickdraft="acc"><span class="kl">Conto</span><span class="kv">${badge(acc?.type === 'cash' ? 'money' : 'wallet', '#6e349c', 26)}<span>${esc(acc?.name || 'Conto')}</span><span class="chev">${icon('chev', 20)}</span></span></button>
+    ${d.kind === 'transfer'
+      ? `<button class="kvrow act" data-pickdraft="dest"><span class="kl">Conto destinazione</span><span class="kv">${badge('wallet', '#6e349c', 26)}<span>${esc(accById(d.destAccountId)?.name || 'Scegli conto')}</span><span class="chev">${icon('chev', 20)}</span></span></button>`
+      : `<button class="kvrow act" data-pickdraft="cat"><span class="kl">Categoria</span><span class="kv"><span id="df-catbadge">${badge(cat(d.category).icon, cat(d.category).color, 26)}</span><span id="df-catlbl">${esc(d.category)}</span><span class="chev">${icon('chev', 20)}</span></span></button>`}
+    <button class="kvrow act" data-pickdraft="acc"><span class="kl">${d.kind === 'transfer' ? 'Conto origine' : 'Conto'}</span><span class="kv">${badge(acc?.type === 'cash' ? 'money' : 'wallet', '#6e349c', 26)}<span>${esc(acc?.name || 'Conto')}</span><span class="chev">${icon('chev', 20)}</span></span></button>
     <button class="kvrow act" data-opentags="draft"><span class="kl">Tag</span><span class="kv"><span>${esc(d.tags.length ? d.tags.map(x => '#' + x).join(', ') : 'Nessuno')}</span><span class="chev">${icon('chev', 20)}</span></span></button>
     <button class="kvrow act" data-opennotes="draft"><span class="kl">Nota</span><span class="kv"><span>${esc(d.note ? d.note.slice(0, 26) : 'Aggiungi')}</span><span class="chev">${icon('chev', 20)}</span></span></button>
   </div>
@@ -588,8 +837,8 @@ function txFormScreen() {
 function pickerScreen(sc) {
   let rows = '';
   const q = (sc.q || '').trim().toLowerCase();
-  if (sc.target === 'globalAcc' || sc.target === 'draftAcc' || sc.target === 'recAcc') {
-    const cur = sc.target === 'globalAcc' ? S.accountId : sc.target === 'recAcc' ? S.recDraft?.accountId : S.draft?.accountId;
+  if (sc.target === 'globalAcc' || sc.target === 'draftAcc' || sc.target === 'recAcc' || sc.target === 'draftDestAcc') {
+    const cur = sc.target === 'globalAcc' ? S.accountId : sc.target === 'recAcc' ? S.recDraft?.accountId : sc.target === 'draftDestAcc' ? S.draft?.destAccountId : S.draft?.accountId;
     const allRow = sc.target === 'globalAcc'
       ? `<button class="row" data-pickval="">${badge('wallet', '#6e349c', 38)}<span class="n"><span>Tutti i conti</span><small>${eur(totalBalance(store.accounts, store.tx))}</small></span>${!cur ? `<span class="chk">${icon('check')}</span>` : ''}</button>`
       : '';
@@ -598,8 +847,8 @@ function pickerScreen(sc) {
     const set = new Set([S.month, periodOf(new Date().toISOString().slice(0, 10), startDay()), ...store.tx.map(t => periodOf(t.date, startDay()))]);
     const months = [...set].sort().reverse();
     rows = months.map(m => `<button class="row" data-pickval="${m}">${badge('plan', '#6e349c', 36)}<span class="n"><span>${monthLabel(m)}</span></span>${S.month === m ? `<span class="chk">${icon('check')}</span>` : ''}</button>`).join('');
-  } else if (sc.target === 'draftCat' || sc.target === 'filterCat' || sc.target === 'splitCat' || sc.target === 'recCat') {
-    const cur = sc.target === 'draftCat' ? S.draft?.category : sc.target === 'splitCat' ? S.splitDraft?.category : sc.target === 'recCat' ? S.recDraft?.categoria : S.fCat;
+  } else if (sc.target === 'draftCat' || sc.target === 'filterCat' || sc.target === 'splitCat' || sc.target === 'recCat' || sc.target === 'detailCat' || sc.target === 'bulkCat') {
+    const cur = sc.target === 'draftCat' ? S.draft?.category : sc.target === 'splitCat' ? S.splitDraft?.category : sc.target === 'recCat' ? S.recDraft?.categoria : sc.target === 'detailCat' ? store.tx.find(x => x.id === sc.txId)?.category : sc.target === 'bulkCat' ? '' : S.fCat;
     const allOpt = sc.target === 'filterCat'
       ? `<button class="row" data-pickval=""><span class="n"><span>Tutte le categorie</span></span>${!cur ? `<span class="chk">${icon('check')}</span>` : ''}</button>`
       : '';
@@ -612,7 +861,7 @@ function pickerScreen(sc) {
     rows = `<button class="row" data-pickval=""><span class="n"><span>Tutti i tag</span></span>${!S.fTag ? `<span class="chk">${icon('check')}</span>` : ''}</button>` +
       allTags.map(tg => `<button class="row" data-pickval="${esc(tg)}"><span class="n"><span>#${esc(tg)}</span></span>${S.fTag === tg ? `<span class="chk">${icon('check')}</span>` : ''}</button>`).join('');
   }
-  const hasSearch = sc.target === 'draftCat' || sc.target === 'filterCat' || sc.target === 'splitCat' || sc.target === 'recCat';
+  const hasSearch = sc.target === 'draftCat' || sc.target === 'filterCat' || sc.target === 'splitCat' || sc.target === 'recCat' || sc.target === 'detailCat' || sc.target === 'bulkCat';
   return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">${esc(sc.title)}</span><span style="width:68px"></span></div>
   ${hasSearch ? `<input class="search" id="pk-q" placeholder="Cerca categoria" value="${esc(sc.q || '')}">` : ''}
   <div class="list">${rows || '<p class="hint" style="padding:14px 0">Nessun risultato.</p>'}</div>`;
@@ -682,21 +931,42 @@ function accEditScreen() {
   ${d.id && store.accounts.length > 1 ? `<button class="btn danger" data-delacc="${esc(d.id)}">Elimina conto</button>` : ''}`;
 }
 
+/* ---------- Drill-down: movimenti che compongono un totale (v0.18) ---------- */
+// Elenco in stile Dashboard (gruppi per giorno, tocco → dettaglio) dei
+// movimenti del mese selezionato che compongono l'importo di una sezione
+// Necessità & Desideri o di una categoria di Panoramica, con il totale
+// netto in testa: la somma netta dell'elenco è il totale da cui si arriva.
+function sectionListScreen(sc) {
+  const list = sectionMovements(scopedTx(), S.month, sc.sel, labelOverrides(), startDay())
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const net = -list.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">${esc(sc.title)}</span><span style="width:68px"></span></div>
+  <div class="card total">Totale netto di ${monthLabel(S.month).toLowerCase()}: <b>${eur(net)}</b></div>
+  ${list.length ? txDayBlocks(list) : '<div class="empty">Nessun movimento in questa sezione nel mese selezionato.</div>'}`;
+}
+
 /* ---------- Schermata Necessità & Desideri (PR 3) ---------- */
 function ndScreen() {
-  const nd = ndData(), pct = splitPct(), ov = labelOverrides();
+  const nd = ndData();
+  return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">Necessità &amp; Desideri</span><span style="width:68px"></span></div>
+  <div class="card"><div class="ndhead">${mascotImg(monthMood(nd), 60)}<div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div><div style="text-align:right"><b>${num(nd.savedReal)}€</b><small>risparmiati</small></div></div></div>
+  <div class="list bare">${ndBlocks(nd)}</div>
+  <p class="hint" style="margin-top:8px">Le entrate si dividono tra Risparmio, Necessità, Desideri e spese senza etichetta; i trasferimenti interni non contano.</p>
+  <button class="btn sec2" data-ndset="1">Modifica</button></div>`;
+}
+
+/* ---------- Impostazioni di Necessità & Desideri: percentuali ed etichette ---------- */
+function ndSettingsScreen() {
+  const pct = splitPct(), ov = labelOverrides();
   const sum = pct.save + pct.fixed + pct.fun;
   const expCats = Object.keys(CATEGORIES).filter(c => cat(c).group !== 'Entrate');
-  const labOpts = [['', 'Nessuna'], ['obblighi', 'Obblighi'], ['necessita', 'Necessità'], ['desideri', 'Desideri']];
-  return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">Necessità &amp; Desideri</span><span style="width:68px"></span></div>
-  <div class="card"><div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div><div style="text-align:right"><b>${num(nd.savedReal)}€</b><small>risparmiati</small></div></div>
-  <div class="list bare">${ndBlocks(nd)}</div>
-  <p class="hint" style="margin-top:8px">Entrate = risparmio reale + spese fisse + spese a piacere + senza etichetta. I trasferimenti interni non contano.</p></div>
+  const labOpts = [['', 'Nessuna'], ['necessita', 'Necessità'], ['desideri', 'Desideri']];
+  return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">Impostazioni — Percentuali e categorie</span><span style="width:68px"></span></div>
   <div class="sec"><span>Percentuali sulle entrate</span></div>
   <div class="kvlist">
     <label class="kvrow act" for="nd-p-save"><span class="kl">Risparmio (%)</span><span class="kv"><input class="inline" id="nd-p-save" inputmode="numeric" value="${pct.save}"></span></label>
-    <label class="kvrow act" for="nd-p-fixed"><span class="kl">Spese fisse (%)</span><span class="kv"><input class="inline" id="nd-p-fixed" inputmode="numeric" value="${pct.fixed}"></span></label>
-    <label class="kvrow act" for="nd-p-fun"><span class="kl">Spese a piacere (%)</span><span class="kv"><input class="inline" id="nd-p-fun" inputmode="numeric" value="${pct.fun}"></span></label>
+    <label class="kvrow act" for="nd-p-fixed"><span class="kl">Necessità (%)</span><span class="kv"><input class="inline" id="nd-p-fixed" inputmode="numeric" value="${pct.fixed}"></span></label>
+    <label class="kvrow act" for="nd-p-fun"><span class="kl">Desideri (%)</span><span class="kv"><input class="inline" id="nd-p-fun" inputmode="numeric" value="${pct.fun}"></span></label>
   </div>
   <div class="formerr">${esc(S.ndErr || '')}</div>
   <p class="hint" style="text-align:center">Somma attuale: <b>${sum}%</b> — deve fare 100.</p>
@@ -705,7 +975,7 @@ function ndScreen() {
   <div class="kvlist">
     ${expCats.map(c => `<div class="kvrow"><span class="kl">${badge(cat(c).icon, cat(c).color, 26)}<span style="color:var(--t)">${esc(c)}</span></span><span class="kv"><select class="inline" data-labfor="${esc(c)}">${labOpts.map(([v, l]) => `<option value="${v}"${(labelForCategory(c, ov) || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></span></div>`).join('')}
   </div>
-  <p class="hint">L'etichetta decide in quale blocco finisce ogni categoria: Obblighi + Necessità formano le spese fisse, Desideri le spese a piacere.</p>`;
+  <p class="hint">L'etichetta decide in quale blocco finisce ogni categoria: Necessità, Desideri oppure Nessuna (fuori dai blocchi). Il Risparmio è calcolato dalle entrate, non è un'etichetta.</p>`;
 }
 
 /* ---------- Budget entità: editor (PR 3) ---------- */
@@ -727,6 +997,32 @@ function budPlanEditScreen() {
   ${d.id ? `<button class="btn danger" data-delbp="${esc(d.id)}">Elimina budget</button>` : ''}`;
 }
 
+/* ---------- Obiettivi di risparmio: editor (v0.21) ---------- */
+// Editor semplice come budget/ricorrenti: nome + importo target alla
+// creazione; dal dettaglio, contributi manuali +/- che aggiornano solo
+// saved dell'obiettivo (non sono movimenti: conti e statistiche intatti).
+function goalEditScreen() {
+  const d = S.goalDraft;
+  if (!d) { S.stack.pop(); return plan(); }
+  const g = d.id ? store.goals.find(x => x.id === d.id) : null;
+  const prog = g ? goalProgress(g) : null;
+  return `<div class="subbar"><button class="tbtn" data-back="1">Annulla</button><span class="stitle">${d.id ? 'Obiettivo' : 'Nuovo obiettivo'}</span><button class="tbtn save" id="goal-save">Salva</button></div>
+  <div class="kvlist">
+    <label class="kvrow act" for="goal-name"><span class="kl">Nome</span><span class="kv"><input class="inline" id="goal-name" placeholder="es. Macchina, Viaggio" value="${esc(d.nome)}"></span></label>
+  </div>
+  <div class="amthero"><input id="goal-target" inputmode="decimal" placeholder="0" value="${esc(d.targetStr)}" aria-label="Importo obiettivo"><span class="acur">€</span></div>
+  <div class="formerr">${esc(d.err || '')}</div>
+  ${prog ? `<div class="card"><div class="bhero"><div><b>${num(prog.saved)}€</b><small>salvati</small></div><div style="text-align:right"><b>${num(prog.remaining)}€</b><small>restano</small></div></div>
+  <div class="bar"><i style="width:${prog.pct}%;background:#7c3aed"></i></div>
+  <p class="hint" style="margin-top:8px">${Math.round(prog.pct)}% dell'obiettivo</p></div>
+  <div class="kvlist">
+    <label class="kvrow act" for="goal-contrib"><span class="kl">Importo (€)</span><span class="kv"><input class="inline" id="goal-contrib" inputmode="decimal" placeholder="0,00" value="${esc(d.contribStr)}"></span></label>
+  </div>
+  <button class="btn" data-goaladd="1">+ Aggiungi</button>
+  <button class="btn sec2" data-goalsub="1">− Togli</button>` : ''}
+  ${d.id ? `<button class="btn danger" data-delgoal="${esc(d.id)}">Elimina obiettivo</button>` : ''}`;
+}
+
 /* ---------- Ricorrenti entità: editor (PR 3) ---------- */
 function recEditScreen() {
   const d = S.recDraft;
@@ -737,6 +1033,10 @@ function recEditScreen() {
     <button class="${d.kind === 'expense' ? 'on' : ''}" data-rckind="expense">Spesa −</button>
     <button class="${d.kind === 'income' ? 'on' : ''}" data-rckind="income">Entrata +</button>
   </div>
+  <div class="seg">
+    <button class="${d.cadence !== 'once' ? 'on' : ''}" data-rccadence="monthly">Mensile</button>
+    <button class="${d.cadence === 'once' ? 'on' : ''}" data-rccadence="once">Una-tantum</button>
+  </div>
   <div class="kvlist">
     <label class="kvrow act" for="rc-name"><span class="kl">Nome</span><span class="kv"><input class="inline" id="rc-name" placeholder="es. Netflix, Affitto" value="${esc(d.nome)}"></span></label>
   </div>
@@ -744,7 +1044,9 @@ function recEditScreen() {
   <div class="formerr">${esc(d.err || '')}</div>
   <div class="kvlist">
     <button class="kvrow act" data-pickrec="cat"><span class="kl">Categoria</span><span class="kv">${badge(cat(d.categoria).icon, cat(d.categoria).color, 26)}<span>${esc(d.categoria)}</span><span class="chev">${icon('chev', 20)}</span></span></button>
-    <label class="kvrow act" for="rc-day"><span class="kl">Giorno del mese</span><span class="kv"><input class="inline" id="rc-day" inputmode="numeric" placeholder="1-31" value="${esc(d.giornoStr)}"></span></label>
+    ${d.cadence === 'once'
+      ? `<label class="kvrow act" for="rc-date"><span class="kl">Data</span><span class="kv"><input class="inline" id="rc-date" type="date" value="${esc(d.dateStr || '')}"></span></label>`
+      : `<label class="kvrow act" for="rc-day"><span class="kl">Giorno del mese</span><span class="kv"><input class="inline" id="rc-day" inputmode="numeric" placeholder="1-31" value="${esc(d.giornoStr)}"></span></label>`}
     <button class="kvrow act" data-pickrec="acc"><span class="kl">Conto</span><span class="kv">${badge(acc?.type === 'cash' ? 'money' : 'wallet', '#6e349c', 26)}<span>${esc(acc?.name || 'Conto')}</span><span class="chev">${icon('chev', 20)}</span></span></button>
     <button class="kvrow act" data-rctoggle="1"><span class="kl">${icon('repeat', 20)} Attiva</span><span class="kv"><span class="sw ${d.attiva ? 'on' : ''}"></span></span></button>
   </div>
@@ -845,7 +1147,7 @@ async function syncBank({ force = false, silent = false, wipeLocalFirst = false 
       categorizeFn: m => categorize(m, store.learned, store.rules),
     });
 
-    store.tx = merged.tx;
+    { const lr = applyLearnedRules(merged.tx, store.learned); store.tx = applyRecurringDetection(lr.tx).tx; }
     store.bankMigrated = true;
     store.lastBankSync = new Date().toISOString();
     S.bank.state = 'ok';
@@ -862,9 +1164,6 @@ async function syncBank({ force = false, silent = false, wipeLocalFirst = false 
           : 'Conto già aggiornato, nessun nuovo movimento.';
     }
 
-    if (merged.added.some(t => t.category === 'Altro') && store.aiKey && store.aiAuto) {
-      await runAIClassify().catch(() => {});
-    }
   } catch {
     S.bank.state = 'unreachable';
     if (!silent) S.bank.msg = 'Server non raggiungibile';
@@ -909,10 +1208,9 @@ async function doImport(files) {
       }
     } catch (e) { err += `${f.name}: ${e.message}. `; }
   }
-  store.tx = have;
+  { const lr = applyLearnedRules(have, store.learned); store.tx = applyRecurringDetection(lr.tx).tx; }
   if (added) S.month = periodOf(have.map(t => t.date).sort().pop(), startDay());
   $('#msg').textContent = `${added} nuovi movimenti importati. ${err}`;
-  if (added && store.aiKey && store.aiAuto) await runAIClassify();
 }
 
 async function runAIClassify() {
@@ -933,7 +1231,7 @@ async function runAIClassify() {
     if (count) {
       const l = { ...store.learned, ...res };
       store.learned = l;
-      store.tx = tx.map(t => t.category === 'Altro' && !isTransfer(t) ? { ...t, category: categorize(t, l, store.rules) } : t);
+      store.tx = tx.map(t => t.category === 'Altro' && !isTransfer(t) && !t.catManual ? { ...t, category: categorize(t, l, store.rules) } : t);
       render();
     }
     const m2 = $('#ai-msg') || $('#msg');
@@ -944,11 +1242,15 @@ async function runAIClassify() {
   }
 }
 
-// Cambio categoria con apprendimento per tutti i movimenti dello stesso esercente
+// Cambio categoria con apprendimento: salva la regola per l'origine
+// normalizzata e la applica subito agli altri movimenti con la stessa
+// origine che non sono stati categorizzati a mano. Il movimento corretto
+// dall'utente diventa manuale (catManual): nessuna automazione lo tocca piu'.
 function applyCategory(tx, t, c) {
-  const l = store.learned, k = merchantKey(t);
-  if (k) { l[k] = c; store.learned = l; tx.filter(x => merchantKey(x) === k).forEach(x => x.category = c); } else t.category = c;
-  store.tx = tx;
+  const learned = learnRule(store.learned, t, c);
+  store.learned = learned;
+  const base = tx.map(x => x.id === t.id ? { ...x, category: c, catManual: true } : x);
+  store.tx = applyLearnedRules(base, learned).tx;
 }
 
 function saveTxDraft() {
@@ -963,6 +1265,44 @@ function saveTxDraft() {
   }
   const signed = (d.kind === 'expense' ? -1 : 1) * Math.abs(a);
   const acc = accById(d.accountId);
+  if (d.kind === 'transfer') {
+    // Trasferimento accoppiato (v0.21): servono origine e destinazione diverse.
+    const destId = d.destAccountId || '';
+    const cleanName = d.name.trim() || 'Trasferimento';
+    if (d.mode === 'edit') {
+      const tx = store.tx, t = tx.find(x => x.id === d.id);
+      const peer = t ? transferPeerOf(tx, t) : null;
+      if (peer) {
+        if (!destId || destId === (acc?.id || '')) { d.err = 'Scegli un conto di destinazione diverso dall\'origine'; render(); return; }
+        const origin = t.amount < 0 ? t : peer, dest = t.amount < 0 ? peer : t;
+        for (const x of [origin, dest]) { x.name = cleanName; x.description = cleanName; x.date = d.date; x.tags = [...d.tags]; x.note = d.note; x.type = 'transfer'; }
+        origin.amount = -Math.abs(a); origin.accountId = acc?.id || origin.accountId;
+        dest.amount = Math.abs(a); dest.accountId = destId;
+        store.tx = tx;
+      } else if (t && destId && destId !== (acc?.id || '')) {
+        // Singolo preesistente + destinazione scelta: diventa una coppia.
+        const pair = makeTransferPair({ date: d.date, amount: Math.abs(a), name: cleanName, fromAccountId: acc?.id || t.accountId, toAccountId: destId, currency: acc?.currency || 'EUR', tags: d.tags, note: d.note }, () => crypto.randomUUID());
+        if (!pair) { d.err = 'Trasferimento non valido'; render(); return; }
+        const inn = pair[1];
+        t.amount = -Math.abs(a); t.date = d.date; t.name = cleanName; t.description = cleanName; t.accountId = acc?.id || t.accountId; t.type = 'transfer'; t.transferId = inn.transferId; t.transferPeer = inn.id; inn.transferPeer = t.id;
+        store.tx = [...tx, inn];
+      } else if (t) {
+        // Singolo senza destinazione: resta com'era (segno invariato).
+        t.name = cleanName; t.date = d.date; t.accountId = acc?.id || t.accountId; t.tags = [...d.tags]; t.note = d.note; t.amount = (t.amount < 0 ? -1 : 1) * Math.abs(a); t.type = 'transfer';
+        store.tx = tx;
+      }
+      S.month = periodOf(d.date, startDay());
+    } else {
+      if (!destId || destId === (acc?.id || '')) { d.err = 'Scegli un conto di destinazione diverso dall\'origine'; render(); return; }
+      const pair = makeTransferPair({ date: d.date, amount: Math.abs(a), name: cleanName, fromAccountId: acc?.id || 'default', toAccountId: destId, currency: acc?.currency || 'EUR', tags: d.tags, note: d.note }, () => crypto.randomUUID());
+      if (!pair) { d.err = 'Trasferimento non valido'; render(); return; }
+      store.tx = [...store.tx, ...pair];
+      S.month = periodOf(d.date, startDay());
+    }
+    S.draft = null;
+    popScreen();
+    return;
+  }
   if (d.mode === 'new') {
     const cleanName = d.name.trim() || 'Movimento manuale';
     const t = normalizeTx({
@@ -980,6 +1320,8 @@ function saveTxDraft() {
       starred: d.starred,
       isRecurring: d.isRecurring,
       excludeFromStats: d.excludeFromStats,
+      catManual: true,
+      recManual: true,
       seen: true,
     }, acc?.currency || 'EUR');
     store.tx = [...store.tx, t];
@@ -987,6 +1329,7 @@ function saveTxDraft() {
   } else {
     const tx = store.tx, t = tx.find(x => x.id === d.id);
     if (t) {
+      if (isTransfer(t) && t.transferId) { const peer = transferPeerOf(tx, t); if (peer) { delete peer.type; delete peer.transferId; delete peer.transferPeer; } delete t.transferId; delete t.transferPeer; }
       t.name = d.name.trim() || t.description;
       t.amount = signed;
       t.date = d.date;
@@ -995,6 +1338,7 @@ function saveTxDraft() {
       t.tags = [...d.tags];
       t.note = d.note;
       t.starred = d.starred;
+      if (t.isRecurring !== d.isRecurring) t.recManual = true;
       t.isRecurring = d.isRecurring;
       t.excludeFromStats = d.excludeFromStats;
       if (d.category !== t.category) applyCategory(tx, t, d.category);
@@ -1022,9 +1366,12 @@ function render() {
     tagsEditor: () => tagsEditorScreen(sc),
     txSplit: txSplitScreen,
     accEdit: accEditScreen,
+    sectionList: () => sectionListScreen(sc),
     nd: ndScreen,
+    ndset: ndSettingsScreen,
     budPlanEdit: budPlanEditScreen,
     recEdit: recEditScreen,
+    goalEdit: goalEditScreen,
   };
   $('#view').innerHTML = (views[sc.type] || dash)() + migrationModal();
 }
@@ -1042,9 +1389,8 @@ document.addEventListener('click', e => {
   const d = b.dataset || {};
 
   if (d.back) { popScreen(); }
-  else if (d.tab) { S.stack = []; S.tab = d.tab; render(); scrollTo(0, 0); }
+  else if (d.tab) { S.stack = []; S.tab = d.tab; S.selectMode = false; S.selectedIds = []; S.savingFilter = false; render(); scrollTo(0, 0); }
   else if (d.m) { S.month = shiftM(S.month, +d.m); render(); }
-  else if (d.pct !== undefined) { S.byPct = d.pct === '1'; render(); }
   else if (d.pickacc) pushScreen({ type: 'picker', title: 'Wallet', target: 'globalAcc' });
   else if (d.pickmonth) pushScreen({ type: 'picker', title: 'Periodo', target: 'globalMonth' });
   else if (d.pickfilter) {
@@ -1055,11 +1401,30 @@ document.addEventListener('click', e => {
   else if (d.togglestarfilter) { S.fStar = !S.fStar; render(); }
   else if (d.toggleunseenfilter) { S.fUnseen = !S.fUnseen; render(); }
   else if (d.clearfilters) { S.q = ''; S.fType = 'all'; S.fCat = ''; S.fTag = ''; S.fStar = false; S.fUnseen = false; render(); }
+  else if (d.selectmode) { S.selectMode = true; render(); }
+  else if (d.selectexit) { S.selectMode = false; S.selectedIds = []; render(); }
+  else if (d.selecttx) { S.selectedIds = S.selectedIds.includes(d.selecttx) ? S.selectedIds.filter(x => x !== d.selecttx) : [...S.selectedIds, d.selecttx]; render(); }
+  else if (d.bulkcat) { if (S.selectedIds.length) pushScreen({ type: 'picker', title: 'Categoria', target: 'bulkCat', q: '' }); }
+  else if (d.bulkseen) { if (S.selectedIds.length) store.tx = bulkMarkSeen(store.tx, S.selectedIds); S.selectMode = false; S.selectedIds = []; render(); }
+  else if (d.savefilter) { S.savingFilter = true; render(); }
+  else if (d.savefiltercancel) { S.savingFilter = false; render(); }
+  else if (d.savefilterconfirm) {
+    const name = ($('#sf-name')?.value || '').trim();
+    if (name) store.savedFilters = [...(Array.isArray(store.savedFilters) ? store.savedFilters : []), { id: crypto.randomUUID(), name, filter: serializeFilter({ q: S.q, type: S.fType, category: S.fCat, tag: S.fTag, starred: S.fStar, unseen: S.fUnseen }) }];
+    S.savingFilter = false; render();
+  }
+  else if (d.applyfilter) {
+    const f = (Array.isArray(store.savedFilters) ? store.savedFilters : []).find(x => x.id === d.applyfilter);
+    if (f) { const p = deserializeFilter(f.filter); S.q = p.q; S.fType = p.type; S.fCat = p.category; S.fTag = p.tag; S.fStar = p.starred; S.fUnseen = p.unseen; }
+    render();
+  }
+  else if (d.delfilter) { store.savedFilters = (Array.isArray(store.savedFilters) ? store.savedFilters : []).filter(x => x.id !== d.delfilter); render(); }
   else if (d.tx) {
     const tx = store.tx, t = tx.find(x => x.id === d.tx);
     if (t && t.seen === false) { t.seen = true; store.tx = tx; }
     pushScreen({ type: 'txDetail', id: d.tx });
   }
+  else if (d.pickdetailcat) pushScreen({ type: 'picker', title: 'Categoria', target: 'detailCat', txId: d.pickdetailcat, q: '' });
   else if (d.edittx) openTxForm(d.edittx);
   else if (d.add) openTxForm(null);
   else if (d.dfkind && S.draft) { S.draft.kind = d.dfkind; render(); }
@@ -1067,7 +1432,9 @@ document.addEventListener('click', e => {
   else if (d.pickdraft && S.draft) {
     pushScreen(d.pickdraft === 'cat'
       ? { type: 'picker', title: 'Categoria', target: 'draftCat', q: '' }
-      : { type: 'picker', title: 'Wallet', target: 'draftAcc' });
+      : d.pickdraft === 'dest'
+        ? { type: 'picker', title: 'Conto destinazione', target: 'draftDestAcc' }
+        : { type: 'picker', title: 'Wallet', target: 'draftAcc' });
   }
   else if (d.pickdate && S.draft) pushScreen({ type: 'datePicker', ym: S.draft.date.slice(0, 7) });
   else if (d.calm) { const sc = curScreen(); if (sc) { sc.ym = shiftM(sc.ym, +d.calm); render(); } }
@@ -1080,6 +1447,7 @@ document.addEventListener('click', e => {
     if (sc.target === 'globalAcc') S.accountId = v;
     else if (sc.target === 'globalMonth') S.month = v;
     else if (sc.target === 'draftAcc' && S.draft) S.draft.accountId = v;
+    else if (sc.target === 'draftDestAcc' && S.draft) S.draft.destAccountId = v;
     else if (sc.target === 'draftCat' && S.draft) { S.draft.category = v; S.draft.catTouched = true; }
     else if (sc.target === 'splitCat' && S.splitDraft) S.splitDraft.category = v;
     else if (sc.target === 'recCat' && S.recDraft) S.recDraft.categoria = v;
@@ -1087,16 +1455,18 @@ document.addEventListener('click', e => {
     else if (sc.target === 'filterType') S.fType = v;
     else if (sc.target === 'filterCat') S.fCat = v;
     else if (sc.target === 'filterTag') S.fTag = v;
+    else if (sc.target === 'bulkCat') { if (v) { store.tx = bulkSetCategory(store.tx, S.selectedIds, v); S.selectMode = false; S.selectedIds = []; } }
+    else if (sc.target === 'detailCat') { const tx = store.tx, t = tx.find(x => x.id === sc.txId); if (t && v && v !== t.category) applyCategory(tx, t, v); }
     popScreen();
   }
   else if (d.txact) {
     const tx = store.tx, t = tx.find(x => x.id === d.id);
     if (!t) return;
     if (d.txact === 'star') t.starred = !t.starred;
-    else if (d.txact === 'recurring') t.isRecurring = !t.isRecurring;
+    else if (d.txact === 'recurring') { t.isRecurring = !t.isRecurring; t.recManual = true; }
     else if (d.txact === 'exclude') t.excludeFromStats = !t.excludeFromStats;
     else if (d.txact === 'seen') t.seen = t.seen === false;
-    else if (d.txact === 'transfer') { if (isTransfer(t)) delete t.type; else t.type = 'transfer'; }
+    else if (d.txact === 'transfer') { if (isTransfer(t)) { const peer = transferPeerOf(tx, t); if (peer && t.transferId) { delete peer.type; delete peer.transferId; delete peer.transferPeer; delete t.transferId; delete t.transferPeer; } delete t.type; } else t.type = 'transfer'; }
     store.tx = tx;
     render();
   }
@@ -1145,7 +1515,8 @@ document.addEventListener('click', e => {
   else if (b.id === 'add-receipt') $('#rc-file')?.click();
   else if (d.delreceipt) { const tx = store.tx, t = tx.find(x => x.id === d.delreceipt); if (t) { delete t.receipt; store.tx = tx; render(); } }
   else if (d.del && confirm('Eliminare definitivamente questo movimento?')) {
-    store.tx = store.tx.filter(t => t.id !== d.del);
+    // Cancellazione accoppiata (v0.21): un gemello porta via anche l'altro.
+    store.tx = removeTxWithPeer(store.tx, d.del);
     popScreen();
   }
   else if (d.addacc) { S.accDraft = { id: '', name: '', type: 'bank', initStr: '0', err: '' }; pushScreen({ type: 'accEdit' }); }
@@ -1169,7 +1540,10 @@ document.addEventListener('click', e => {
     if (S.accountId === d.delacc) S.accountId = '';
     S.accDraft = null; popScreen();
   }
+  else if (d.labeldetail) pushScreen({ type: 'sectionList', title: d.labeldetail === 'unlabeled' ? 'Senza etichetta' : LABEL_NAMES[d.labeldetail], sel: { label: d.labeldetail === 'unlabeled' ? null : d.labeldetail } });
+  else if (d.catdetail) pushScreen({ type: 'sectionList', title: d.catdetail, sel: { category: d.catdetail } });
   else if (d.nd) { S.ndErr = ''; pushScreen({ type: 'nd' }); }
+  else if (d.ndset) { S.ndErr = ''; pushScreen({ type: 'ndset' }); }
   else if (d.ndsave) {
     const sv = Math.round(+($('#nd-p-save')?.value)), fx = Math.round(+($('#nd-p-fixed')?.value)), fn = Math.round(+($('#nd-p-fun')?.value));
     if ([sv, fx, fn].some(v => Number.isNaN(v) || v < 0) || sv + fx + fn !== 100) { S.ndErr = `La somma deve fare 100 (ora fa ${[sv, fx, fn].filter(v => !Number.isNaN(v)).reduce((a, b) => a + b, 0)}).`; render(); return; }
@@ -1194,33 +1568,62 @@ document.addEventListener('click', e => {
     store.budgetPlans = plans; S.bpDraft = null; popScreen();
   }
   else if (d.delbp) { store.budgetPlans = store.budgetPlans.filter(x => x.id !== d.delbp); S.bpDraft = null; popScreen(); }
-  else if (d.addrec) { S.recDraft = { id: null, nome: '', kind: 'expense', amountStr: '', giornoStr: '1', categoria: 'Bollette', accountId: S.accountId || store.accounts[0]?.id || 'default', attiva: true, err: '' }; pushScreen({ type: 'recEdit' }); }
+  else if (d.addrec) { S.recDraft = { id: null, nome: '', kind: 'expense', amountStr: '', giornoStr: '1', cadence: 'monthly', dateStr: new Date().toISOString().slice(0, 10), categoria: 'Bollette e utenze', accountId: S.accountId || store.accounts[0]?.id || 'default', attiva: true, err: '' }; pushScreen({ type: 'recEdit' }); }
   else if (d.rec) {
     const r = store.recurrents.find(x => x.id === d.rec);
-    if (r) { S.recDraft = { id: r.id, nome: r.nome, kind: r.amount < 0 ? 'expense' : 'income', amountStr: fmtAmt(Math.abs(r.amount)), giornoStr: String(r.giorno), categoria: r.categoria, accountId: r.accountId || store.accounts[0]?.id || 'default', attiva: r.attiva !== false, err: '' }; pushScreen({ type: 'recEdit' }); }
+    if (r) { S.recDraft = { id: r.id, nome: r.nome, kind: r.amount < 0 ? 'expense' : 'income', amountStr: fmtAmt(Math.abs(r.amount)), giornoStr: String(r.giorno || 1), cadence: normalizeRecurrent(r).cadence, dateStr: r.date || '', categoria: r.categoria, accountId: r.accountId || store.accounts[0]?.id || 'default', attiva: r.attiva !== false, err: '' }; pushScreen({ type: 'recEdit' }); }
   }
   else if (d.rckind && S.recDraft) { S.recDraft.kind = d.rckind; render(); }
+  else if (d.rccadence && S.recDraft) { S.recDraft.cadence = d.rccadence; render(); }
   else if (d.rctoggle && S.recDraft) { S.recDraft.attiva = !S.recDraft.attiva; render(); }
   else if (d.pickrec && S.recDraft) pushScreen(d.pickrec === 'cat' ? { type: 'picker', title: 'Categoria', target: 'recCat', q: '' } : { type: 'picker', title: 'Conto', target: 'recAcc' });
   else if (b.id === 'rc-save' && S.recDraft) {
-    const nome = S.recDraft.nome.trim(), a = toNum(S.recDraft.amountStr), g = Math.min(31, Math.max(1, parseInt(S.recDraft.giornoStr) || 0));
+    const nome = S.recDraft.nome.trim(), a = toNum(S.recDraft.amountStr);
+    const once = S.recDraft.cadence === 'once';
+    const date = once ? String(S.recDraft.dateStr || '') : null;
+    const g = once ? (+String(date).slice(8, 10) || 0) : Math.min(31, Math.max(1, parseInt(S.recDraft.giornoStr) || 0));
     if (!nome) { S.recDraft.err = 'Inserisci il nome della ricorrente'; render(); return; }
     if (isNaN(a) || a <= 0) { S.recDraft.err = 'Inserisci un importo maggiore di zero'; render(); return; }
-    if (!g) { S.recDraft.err = 'Inserisci il giorno del mese (1-31)'; render(); return; }
+    if (once && !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) { S.recDraft.err = 'Inserisci la data della spesa una-tantum'; render(); return; }
+    if (!once && !g) { S.recDraft.err = 'Inserisci il giorno del mese (1-31)'; render(); return; }
     const amount = (S.recDraft.kind === 'expense' ? -1 : 1) * Math.abs(a);
     const recs = store.recurrents;
-    if (S.recDraft.id) { const x = recs.find(p => p.id === S.recDraft.id); if (x) { x.nome = nome; x.amount = amount; x.giorno = g; x.categoria = S.recDraft.categoria; x.accountId = S.recDraft.accountId; x.attiva = S.recDraft.attiva; } }
-    else recs.push({ id: crypto.randomUUID(), nome, categoria: S.recDraft.categoria, amount, giorno: g, accountId: S.recDraft.accountId, attiva: S.recDraft.attiva });
+    if (S.recDraft.id) { const x = recs.find(p => p.id === S.recDraft.id); if (x) { x.nome = nome; x.amount = amount; x.giorno = g; x.categoria = S.recDraft.categoria; x.accountId = S.recDraft.accountId; x.attiva = S.recDraft.attiva; x.cadence = once ? 'once' : 'monthly'; x.date = date; } }
+    else recs.push({ id: crypto.randomUUID(), nome, categoria: S.recDraft.categoria, amount, giorno: g, accountId: S.recDraft.accountId, attiva: S.recDraft.attiva, cadence: once ? 'once' : 'monthly', date });
     store.recurrents = recs; S.recDraft = null; popScreen();
   }
   else if (d.delrec) { store.recurrents = store.recurrents.filter(x => x.id !== d.delrec); S.recDraft = null; popScreen(); }
+  else if (d.addgoal) { S.goalDraft = { id: null, nome: '', targetStr: '', contribStr: '', err: '' }; pushScreen({ type: 'goalEdit' }); }
+  else if (d.goal) {
+    const g = store.goals.find(x => x.id === d.goal);
+    if (g) { S.goalDraft = { id: g.id, nome: g.nome, targetStr: String(g.target).replace('.', ','), contribStr: '', err: '' }; pushScreen({ type: 'goalEdit' }); }
+  }
+  else if (b.id === 'goal-save' && S.goalDraft) {
+    const nome = S.goalDraft.nome.trim(), a = toNum(S.goalDraft.targetStr);
+    if (!nome) { S.goalDraft.err = 'Inserisci il nome dell\'obiettivo'; render(); return; }
+    if (isNaN(a) || a <= 0) { S.goalDraft.err = 'Inserisci un importo obiettivo maggiore di zero'; render(); return; }
+    const goals = store.goals;
+    if (S.goalDraft.id) { const x = goals.find(p => p.id === S.goalDraft.id); if (x) { x.nome = nome; x.target = a; } }
+    else goals.push({ id: crypto.randomUUID(), nome, target: a, saved: 0, createdAt: new Date().toISOString().slice(0, 10) });
+    store.goals = goals; S.goalDraft = null; popScreen();
+  }
+  else if ((d.goaladd || d.goalsub) && S.goalDraft?.id) {
+    const a = toNum(S.goalDraft.contribStr);
+    if (isNaN(a) || a <= 0) { S.goalDraft.err = 'Inserisci un importo maggiore di zero'; render(); return; }
+    S.goalDraft.err = '';
+    store.goals = store.goals.map(g => g.id === S.goalDraft.id ? applyGoalContribution(g, d.goaladd ? Math.abs(a) : -Math.abs(a)) : g);
+    S.goalDraft.contribStr = '';
+    render();
+  }
+  else if (d.delgoal) { store.goals = store.goals.filter(x => x.id !== d.delgoal); S.goalDraft = null; popScreen(); }
   else if (b.id === 'bank-sync') requestManualBankSync();
   else if (d.bankmig === 'cancel') { S.bank.confirmMigrate = false; render(); }
   else if (d.bankmig === 'confirm') { S.bank.confirmMigrate = false; syncBank({ force: true, silent: false, wipeLocalFirst: true }); }
   else if (b.id === 'bk-savetoken') { store.bankUrl = ($('#bk-url')?.value || '').trim(); store.bankToken = ($('#bk-token')?.value || '').trim(); S.bank.state = 'idle'; S.bank.msg = ''; render(); }
+  else if (b.id === 'save-payer') { store.settings = { ...store.settings, salaryPayer: ($('#set-payer')?.value || '').trim() }; render(); }
   else if (b.id === 'pick') $('#file').click();
   else if (b.id === 'exp-csv') download(`movimenti-${new Date().toISOString().slice(0, 10)}.csv`, toCSV(store.tx), 'text/csv');
-  else if (b.id === 'exp-json') download(`purrse-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ tx: store.tx, accounts: store.accounts, learned: store.learned, rules: store.rules, budgets: store.budgets, budgetPlans: store.budgetPlans, recurrents: store.recurrents, customCats: store.customCats, settings: store.settings, assets: store.assets, lastBankSync: store.lastBankSync, bankMigrated: store.bankMigrated }, null, 1), 'application/json');
+  else if (b.id === 'exp-json') download(`purrse-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ tx: store.tx, accounts: store.accounts, learned: store.learned, rules: store.rules, budgets: store.budgets, budgetPlans: store.budgetPlans, recurrents: store.recurrents, goals: store.goals, customCats: store.customCats, settings: store.settings, assets: store.assets, lastBankSync: store.lastBankSync, bankMigrated: store.bankMigrated }, null, 1), 'application/json');
   else if (b.id === 'imp-json') $('#bk-file').click();
   else if (b.id === 'add-asset') { const a = toNum($('#a-amt').value), n = $('#a-name').value.trim(); if (!n || isNaN(a)) return; store.assets = [...store.assets, { id: crypto.randomUUID(), name: n, value: a }]; render(); }
   else if (d.delasset) { store.assets = store.assets.filter(a => a.id !== d.delasset); render(); }
@@ -1236,13 +1639,13 @@ document.addEventListener('click', e => {
     if (!p || !c) return;
     const rules = [...store.rules, { pattern: p, category: c }];
     store.rules = rules;
-    store.tx = store.tx.map(t => t.key?.startsWith('manual-') ? t : { ...t, category: categorize(t, store.learned, rules) });
+    store.tx = store.tx.map(t => (t.key?.startsWith('manual-') || t.catManual) ? t : { ...t, category: categorize(t, store.learned, rules) });
     render();
   }
   else if (d.delrule !== undefined) { store.rules = store.rules.filter((_, i) => i !== +d.delrule); render(); }
-  else if (d.togglesound) { store.sound = !store.sound; render(); }
-  else if (b.id === 'recat') { store.tx = store.tx.map(t => t.key?.startsWith('manual-') ? t : { ...t, category: categorize(t, store.learned, store.rules) }); $('#msg').textContent = 'Categorie aggiornate.'; }
-  else if (b.id === 'wipe' && confirm('Cancellare tutti i dati?')) { store.tx = []; store.accounts = []; store.learned = {}; store.rules = []; store.budgets = {}; store.budgetPlans = []; store.recurrents = []; store.customCats = {}; store.assets = []; store.settings = { startDay: 1 }; store.lastBankSync = ''; store.bankMigrated = false; const m = ensureAccounts([], []); store.accounts = m.accounts; S.accountId = ''; render(); }
+  else if (d.theme) { store.settings = { ...store.settings, theme: d.theme }; applyTheme(); render(); }
+  else if (b.id === 'recat') { store.tx = store.tx.map(t => (t.key?.startsWith('manual-') || t.catManual) ? t : { ...t, category: categorize(t, store.learned, store.rules) }); $('#msg').textContent = 'Categorie aggiornate.'; }
+  else if (b.id === 'wipe' && confirm('Cancellare tutti i dati?')) { store.tx = []; store.accounts = []; store.learned = {}; store.rules = []; store.budgets = {}; store.budgetPlans = []; store.recurrents = []; store.goals = []; store.customCats = {}; store.assets = []; store.settings = { startDay: 1 }; store.lastBankSync = ''; store.bankMigrated = false; const m = ensureAccounts([], []); store.accounts = m.accounts; S.accountId = ''; render(); }
 });
 
 document.addEventListener('input', e => {
@@ -1272,6 +1675,10 @@ document.addEventListener('input', e => {
   else if (t.id === 'rc-name' && S.recDraft) S.recDraft.nome = t.value;
   else if (t.id === 'rc-amt' && S.recDraft) S.recDraft.amountStr = t.value;
   else if (t.id === 'rc-day' && S.recDraft) S.recDraft.giornoStr = t.value;
+  else if (t.id === 'rc-date' && S.recDraft) S.recDraft.dateStr = t.value;
+  else if (t.id === 'goal-name' && S.goalDraft) S.goalDraft.nome = t.value;
+  else if (t.id === 'goal-target' && S.goalDraft) S.goalDraft.targetStr = t.value;
+  else if (t.id === 'goal-contrib' && S.goalDraft) S.goalDraft.contribStr = t.value;
 });
 
 document.addEventListener('change', e => {
@@ -1283,7 +1690,6 @@ document.addEventListener('change', e => {
     render();
   }
   else if (e.target.id === 'file') doImport([...e.target.files]);
-  else if (e.target.id === 's-day') { store.settings = { ...store.settings, startDay: +e.target.value }; render(); }
   else if (e.target.id === 'ai-key') { store.aiKey = e.target.value.trim(); }
   else if (e.target.id === 'ai-auto') { store.aiAuto = e.target.checked; }
   else if (e.target.id === 'bk-file') {
@@ -1295,7 +1701,7 @@ document.addEventListener('change', e => {
         store.tx = m.tx; store.accounts = m.accounts; store.learned = data.learned || {}; store.rules = data.rules || []; store.budgets = data.budgets || {};
         store.customCats = data.customCats || {}; Object.assign(CATEGORIES, store.customCats);
         store.settings = data.settings || { startDay: 1 }; store.assets = data.assets || [];
-        store.budgetPlans = data.budgetPlans || []; store.recurrents = data.recurrents || [];
+        store.budgetPlans = data.budgetPlans || []; store.recurrents = data.recurrents || []; store.goals = data.goals || [];
         if (data.lastBankSync) store.lastBankSync = data.lastBankSync;
         if (data.bankMigrated !== undefined) store.bankMigrated = Boolean(data.bankMigrated);
         S.month = periodOf(store.tx.map(t => t.date).sort().pop() || new Date().toISOString().slice(0, 10), startDay());
@@ -1320,6 +1726,7 @@ document.addEventListener('change', e => {
   }
 });
 
+applyTheme();
 render();
 
 // Auto-sync silenziosa all'avvio se l'ultima sincronizzazione ha piu' di 6 ore
@@ -1327,13 +1734,6 @@ render();
 if ((store.bankMigrated || store.tx.length === 0) && shouldAutoSyncBank(store.lastBankSync)) {
   syncBank({ force: false, silent: true, wipeLocalFirst: false }).catch(() => {});
 }
-
-// Motivetto di avvio: suona una sola volta per apertura alla prima interazione utente (compatibile con iOS).
-window.addEventListener('pointerdown', () => {
-  if (!store.sound) return;
-  const a = new Audio('audio/purrse-jingle.wav');
-  a.play().catch(() => {});
-}, { once: true, capture: true });
 
 // Service worker solo sul web (http/https): nella versione desktop macOS
 // l'app gira sul protocollo bilancio://, dove i service worker non sono supportati.
