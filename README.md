@@ -2,6 +2,8 @@
 
 ![Versione](https://img.shields.io/badge/versione-0.26.3-6e349c)
 
+**Demo viva:** [samuelenigro97-prog.github.io/purrse](https://samuelenigro97-prog.github.io/purrse/) - si apre nel browser e funziona con dati locali, senza backend.
+
 **Purrse** è un'app di finanza personale che gira interamente a casa tua:
 una PWA (Progressive Web App) in JavaScript vanilla, senza build e senza
 server di terze parti, con un piccolo backend opzionale in Python che
