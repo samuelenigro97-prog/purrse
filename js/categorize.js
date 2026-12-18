@@ -1,0 +1,151 @@
+// Categorie (v0.25): set di 14 categorie con colori pastello dedicati —
+// cerchio colorato con glifo semplice. Il glifo diventa blu notte
+// automatico sui fondi chiari (vedi icons.js).
+// colore, icona (vedi icons.js), gruppo per la sezione "Ricorrenti", sottotitolo mostrato sotto il movimento
+export const CATEGORIES = {
+  'Stipendio':                { color: '#2e86c8', icon: 'briefcase', group: 'Entrate', sub: 'Stipendio e redditi' },
+  'Altre entrate':            { color: '#7fc8bc', icon: 'trend', group: 'Entrate', sub: 'Interessi, cashback, bonus' },
+  'Alimentari e supermercati': { color: '#7fb069', icon: 'cart', group: 'Altro', sub: 'Supermercato e alimentari' },
+  'Ristoranti e bar':         { color: '#e76f51', icon: 'food', group: 'Altro', sub: 'Mangiare fuori, delivery' },
+  'Shopping':                 { color: '#8ec9ee', icon: 'bag', group: 'Altro', sub: 'Acquisti, abbigliamento' },
+  'Tempo libero':             { color: '#f5b078', icon: 'sun', group: 'Tempo libero', sub: 'Svago, cultura, abbonamenti' },
+  'Casa':                     { color: '#f2994a', icon: 'home', group: 'Bollette e utenze', sub: 'Affitto, mutuo, casa' },
+  'Bollette e utenze':        { color: '#b39ddb', icon: 'bolt', group: 'Bollette e utenze', sub: 'Luce, gas, telefono' },
+  'Trasporti':                { color: '#f6d34a', icon: 'car', group: 'Trasporti', sub: 'Carburante, mezzi' },
+  'Salute e benessere':       { color: '#f19fb8', icon: 'health', group: 'Altro', sub: 'Farmacia, salute, cura di sé' },
+  'Viaggi':                   { color: '#4fb0c6', icon: 'plane', group: 'Altro', sub: 'Voli, hotel, vacanze' },
+  'Educazione e formazione':  { color: '#f2705c', icon: 'school', group: 'Altro', sub: 'Scuola, università, corsi' },
+  'Contanti e servizi bancari': { color: '#92d68b', icon: 'bank', group: 'Altro', sub: 'Prelievi, bonifici, banca' },
+  'Altro':                    { color: '#b0b7c3', icon: 'dots', group: 'Altro', sub: 'Non categorizzato' },
+};
+
+// Migrazione v0.25: vecchie categorie -> nuove categorie. Le
+// categorie invariate (Stipendio, Casa, Trasporti, Shopping, Altro)
+// non compaiono: restano com'erano.
+export const CATEGORY_MIGRATION_V25 = {
+  'Bonus e interessi': 'Altre entrate',
+  'Bollette': 'Bollette e utenze',
+  'Spesa': 'Alimentari e supermercati',
+  'Ristoranti': 'Ristoranti e bar',
+  'Abbonamenti': 'Tempo libero',
+  'Svago': 'Tempo libero',
+  'Salute': 'Salute e benessere',
+  'Cura persona': 'Salute e benessere',
+  'Regali': 'Altro',
+  'Contanti': 'Contanti e servizi bancari',
+  'Bonifici': 'Contanti e servizi bancari',
+};
+
+export const migrateCategoryName = name => CATEGORY_MIGRATION_V25[name] || name;
+
+const RULES = [
+  ['Stipendio', /stipendio|emolument|salary|payroll|busta paga|tredicesima|quattordicesima|nomina|nómina/],
+  ['Altre entrate', /interessi|cashback|bonus|promozione commerciale|rimborso fiscale|dividendo|bonificación|promoción|comisiones|liquidación|liquidacion/],
+  ['Salute e benessere', /capelli|parrucch|barber|estetic|nails|beauty|profumeria|sephora|douglas|kiko|acqua\s*&\s*sapone|tigota/],
+  ['Tempo libero', /netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|apple\s*one|icloud|youtube|dazn|now tv|sky |google one|chatgpt|openai|claude|anthropic|cursor|github|cloudflare|torbox|microsoft\s*365|adobe|playstation plus|xbox|nintendo online|timvision|chili/],
+  ['Alimentari e supermercati', /conad|coop|esselunga|carrefour|lidl|eurospin|md\b|pam\b|aldi|penny|despar|interspar|eurospar|iper|supermerc|famila|tigros|il gigante|bennet|crai|sigma|deco|decò|ard discount|todis|naturasi|alimentari|macelleria|panificio|fruttivendolo|pescheria|salumeria|forno\b/],
+  ['Ristoranti e bar', /ristorant|pizzeria|trattoria|osteria|bar\b|tabacchi|distributori automatic|pizza|bruschetta|gusto|mood|caffe|caffè|cafe|pasticceria|gelateria|paninoteca|pub\b|birreria|enoteca|mcdonald|burger|kfc|poke|kebab|sushi|deliveroo|glovo|just eat|uber eats|starbucks|autogrill|roadhouse|old wild west/],
+  ['Viaggi', /booking\.com|airbnb|hotel|b&b|agriturismo|ryanair|easyjet|ita airways|wizz|vueling|volotea|lufthansa|airbnb|expedia|lastminute|volagratis|skyscanner|hostel|resort|villaggio turistico/],
+  ['Trasporti', /trenitalia|italo|atm\b|atac|anm\b|gtt\b|uber\b|taxi|freenow|telepass|unipolmove|autostrad|eni\b|q8|ip\b|tamoil|esso|shell|totalerg|petroli|benzin|carburant|distributore|flixbus|parcheggio|easypark|mycicero|officina|gommista|autolavaggio|bollo auto|assicurazione auto/],
+  ['Bollette e utenze', /enel|eni plenitude|edison|a2a|hera|iren|acea|sorgenia|illumia|wekiwi|e\.on|tim\b|vodafone|wind|windtre|iliad|fastweb|ho\.\s*mobile|very mobile|kena|poste mobile|sky wifi|aruba|bolletta|luce|gas\b|tari\b|acqua\b/],
+  ['Casa', /affitto|condomin|mutuo|ikea|leroy\s*merlin|brico|obi\b|tecno|ferramenta|canone locazione|arredamento|mondo convenienza|maison du monde|kasanova/],
+  ['Salute e benessere', /farmacia|parafarmacia|medic|clinica|ospedale|dentist|odontoiatr|ottic|salmoiraghi|asl\b|analisi|laboratorio|fisioterap|psicolog|oculist|ticket sanitario/],
+  ['Educazione e formazione', /universit|tasse universitarie|scuola|udemy|coursera|skillshare|masterclass|corso di formazione|formazione professionale/],
+  ['Shopping', /gift\s*card|giftcard|buono\s+regalo/],
+  ['Shopping', /amazon|amzn|klarna|whop|zalando|zara|h&m|bershka|pull&bear|stradivarius|ovs\b|primark|uniqlo|nike|adidas|decathlon|mediaworld|euronics|trony|expert\b|shein|temu|aliexpress|ebay|vinted|subito|apple store|feltrinelli|mondadori|paypal/],
+  ['Tempo libero', /cinema|uci\b|the space|teatro|ticketone|vivaticket|dice\b|steam|playstation|nintendo|xbox|palestra|gym|virgin active|mcfit|fitactive|piscina|padel|calcetto|museo|concert/],
+  ['Contanti e servizi bancari', /prelievo|bancomat|atm prel|cash|bonifico|sepa|giroconto|transferencia|bon\.|revolut|satispay|wise|n26|postepay|commissione|canone conto|imposta di bollo|spese conto/],
+];
+
+// Prefissi e parole di rumore bancario da ignorare nella chiave esercente
+const NOISE = new Set([
+  'pagamento', 'carta', 'pos', 'addebito', 'accredito', 'bonifico', 'ricevuto',
+  'eseguito', 'disposto', 'sepa', 'ist', 'istantaneo', 'sumup', 'izettle', 'zettle',
+  'nexi', 'paypal', 'klarna', 'europe', 'sarl', 'cie', 'sca', 'srl', 'srls', 'snc',
+  'spa', 'sas', 'di', 'dei', 'del', 'della', 'dello', 'delle', 'degli', 'con', 'per',
+  'altro', 'italia', 'italy', 'luxembourg', 'paris', 'cork', 'dublin', 'london',
+  'piva', 'iva', 'codice', 'numero', 'rif',
+]);
+
+function normalizeText(s) {
+  return String(s ?? '')
+    .toLowerCase()
+    .replace(/p\.?\s*iva/gi, ' ')
+    .replace(/n[°º]\s*\d+/gi, ' ')
+    .replace(/[^a-zà-ú0-9 ]/g, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Chiave stabile per "imparare" dalle correzioni: pulisce il rumore bancario e prende fino a 3 parole significative
+export function merchantKey(input) {
+  const raw = typeof input === 'string'
+    ? input
+    : (input?.name || input?.description || '');
+  const words = normalizeText(raw)
+    .split(/\s+/)
+    .filter(w => w.length > 2 && !NOISE.has(w));
+  if (words.length) return words.slice(0, 3).join(' ');
+  // Fallback se tutte le parole erano rumore (es. "Bonifico ricevuto")
+  return normalizeText(raw).split(/\s+/).filter(w => w.length > 2).slice(0, 2).join(' ');
+}
+
+export function categorize(t, learned = {}, customRules = []) {
+  const name = String(t?.name || '');
+  const desc = String(t?.description || '');
+  const full = `${name} ${desc}`.toLowerCase();
+
+  // 1. Regole personalizzate dell'utente (massima priorità)
+  for (const r of customRules) {
+    if (!r?.pattern || !r?.category) continue;
+    if (full.includes(String(r.pattern).toLowerCase())) return r.category;
+  }
+
+  // 2. Memoria appresa (chiave pulita su oggetto + fallback su descrizione per retrocompatibilità)
+  const kObj = merchantKey(t);
+  if (kObj && learned[kObj]) return learned[kObj];
+  const kDesc = merchantKey(desc);
+  if (kDesc && learned[kDesc]) return learned[kDesc];
+
+  // 3. Regole integrate
+  if (t.amount > 0 && /stipendio|emolument|salary|payroll|nomina|nómina/.test(full)) return 'Stipendio';
+  for (const [cat, re] of RULES) {
+    if (re.test(full)) return cat;
+  }
+
+  return 'Altro';
+}
+
+// Etichette delle categorie (PR 3): ogni categoria di spesa
+// appartiene a un blocco tra Necessità e Desideri. Le entrate
+// (Stipendio, Altre entrate) e le categorie senza voce qui non hanno etichetta.
+export const CATEGORY_LABELS = {
+  'Bollette e utenze': 'necessita',
+  'Casa': 'necessita',
+  'Alimentari e supermercati': 'necessita',
+  'Trasporti': 'necessita',
+  'Salute e benessere': 'necessita',
+  'Contanti e servizi bancari': 'necessita',
+  'Educazione e formazione': 'necessita',
+  'Ristoranti e bar': 'desideri',
+  'Tempo libero': 'desideri',
+  'Shopping': 'desideri',
+  'Viaggi': 'desideri',
+};
+
+export const LABEL_NAMES = { necessita: 'Necessità', desideri: 'Desideri' };
+
+// Etichetta effettiva di una categoria: vince l'override utente (stringa vuota
+// negli override = etichetta rimossa), altrimenti il mapping di default.
+// Innesto DISATTIVATO per un futuro fallback LLM: la categorizzazione
+// v0.16 e' interamente deterministica (regole integrate + regole utente +
+// apprendimento dalle correzioni) e funziona offline a costo zero.
+// Un eventuale fallback esterno potra' essere agganciato qui, fuori dalle
+// priorita' di categorize(); finche' vale null non viene mai invocato.
+export const LLM_FALLBACK = null;
+
+export function labelForCategory(category, overrides = {}) {
+  if (overrides && Object.prototype.hasOwnProperty.call(overrides, category)) return overrides[category] || null;
+  return CATEGORY_LABELS[category] || null;
+}
