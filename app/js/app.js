@@ -53,6 +53,95 @@ const store = {
   get lastBankSync() { return localStorage.getItem('lastBankSync') || ''; }, set lastBankSync(v) { v ? localStorage.setItem('lastBankSync', v) : localStorage.removeItem('lastBankSync'); },
   get bankMigrated() { return localStorage.getItem('bankMigrated') === '1'; }, set bankMigrated(v) { v ? localStorage.setItem('bankMigrated', '1') : localStorage.removeItem('bankMigrated'); },
 };
+// Dati demo (solo copia pubblica Purrse): alla primissima apertura, quando
+// lo storage dei movimenti non e' mai stato scritto, l'app si popola di un
+// set di movimenti SIMULATI e del tutto generici — date calcolate sul ciclo
+// stipendio corrente (inizio il giorno 10) e sui due cicli precedenti — cosi'
+// la vetrina mostra Dashboard, saldo, «Puoi spendere ancora» e grafici in
+// funzione. Se il visitatore ha gia' dati suoi, o li ha cancellati tutti
+// (la chiave 'tx' esiste e vale '[]'), il seed NON scatta e non tocca nulla.
+if (localStorage.getItem('tx') === null) {
+  const pad2 = n => String(n).padStart(2, '0');
+  const fmtD = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const nowD = new Date(); nowD.setHours(12, 0, 0, 0);
+  const todayStr = fmtD(nowD);
+  const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const addMonths = (d, n) => { const x = new Date(d); x.setMonth(x.getMonth() + n); return x; };
+  // Inizio del ciclo corrente: il giorno 10 piu' recente (oggi incluso).
+  let cycStart = new Date(nowD.getFullYear(), nowD.getMonth(), CYCLE_START_DAY);
+  if (nowD.getDate() < CYCLE_START_DAY) cycStart = addMonths(cycStart, -1);
+  const demoTx = [];
+  const pushDemo = (date, name, amount, category, opts = {}) => {
+    if (date > todayStr) return; // mai movimenti futuri
+    const id = crypto.randomUUID();
+    demoTx.push(normalizeTx({
+      id, key: 'demo-' + id, date, amount, name,
+      description: opts.desc || name, category,
+      accountId: opts.accountId || 'default', currency: 'EUR',
+      tags: [], note: '', starred: false,
+      isRecurring: Boolean(opts.recurring),
+      excludeFromStats: false, catManual: false,
+      recManual: Boolean(opts.recurring), seen: true,
+      ...(opts.extra || {}),
+    }));
+  };
+  // Tre cicli: i due precedenti (storia per grafici e confronti) e il corrente.
+  for (let k = 2; k >= 0; k--) {
+    const cs = addMonths(cycStart, -k); // inizio ciclo (giorno 10)
+    const D = n => fmtD(addDays(cs, n));
+    const dayOf = dom => fmtD(new Date(cs.getFullYear(), cs.getMonth(), dom)); // giorno del mese del periodo
+    const nextDayOf = dom => fmtD(new Date(cs.getFullYear(), cs.getMonth() + 1, dom)); // giorno del mese dopo (stesso ciclo)
+    const v = k === 2 ? 0 : k === 1 ? 1 : 2; // indice variazioni importi
+    pushDemo(D(0), 'Stipendio Azienda', 1650, 'Stipendio', { desc: 'Stipendio mensile — Azienda', recurring: true });
+    pushDemo(D(1), 'Affitto mensile', -750, 'Casa', { desc: 'Canone di locazione mensile', recurring: true });
+    pushDemo(D(1), 'Abbonamento mezzi pubblici', -39, 'Trasporti', { recurring: true });
+    pushDemo(D(2), 'Supermercato', [-84.30, -78.60, -86.40][v], 'Alimentari e supermercati', { desc: 'Spesa settimanale' });
+    pushDemo(D(3), 'Rifornimento carburante', [-48.50, -55.20, -52.00][v], 'Trasporti');
+    pushDemo(D(4), 'Bar e colazioni', [-6.20, -8.10, -6.80][v], 'Ristoranti e bar');
+    pushDemo(D(5), 'Supermercato', [-57.25, -61.90, -54.17][v], 'Alimentari e supermercati', { desc: 'Spesa settimanale' });
+    pushDemo(D(6), 'Cena in pizzeria', [-38.00, -45.50, -42.50][v], 'Ristoranti e bar');
+    pushDemo(dayOf(15), 'Musica Premium', -10.99, 'Tempo libero', { recurring: true });
+    pushDemo(dayOf(27), 'Fibra Internet Casa', -24.99, 'Bollette e utenze', { recurring: true });
+    pushDemo(dayOf(28), 'Offerta Mobile', -14.99, 'Bollette e utenze', { recurring: true });
+    pushDemo(nextDayOf(1), 'Palestra FitClub', -29.99, 'Tempo libero', { recurring: true });
+    pushDemo(nextDayOf(2), 'Abbonamento Streaming', -12.99, 'Tempo libero', { recurring: true });
+    if (k === 2) {
+      pushDemo(D(6), 'Bolletta energia elettrica', -71.20, 'Bollette e utenze');
+      pushDemo(D(9), 'Abbigliamento', -64.99, 'Shopping');
+      pushDemo(D(12), 'Weekend fuori città', -189.00, 'Viaggi', { desc: 'Due notti fuori città' });
+    }
+    if (k === 1) {
+      pushDemo(D(7), 'Scarpe da corsa', -39.99, 'Shopping');
+      pushDemo(D(13), 'Rimborso spese anticipate', 120, 'Altre entrate');
+      const tid = crypto.randomUUID(), outId = crypto.randomUUID(), inId = crypto.randomUUID();
+      pushDemo(D(14), 'Accantonamento risparmio', -200, 'Contanti e servizi bancari', { extra: { type: 'transfer', transferId: tid, transferPeer: inId, id: outId, key: 'demo-' + outId } });
+      pushDemo(D(14), 'Accantonamento risparmio', 200, 'Contanti e servizi bancari', { accountId: 'risparmio', extra: { type: 'transfer', transferId: tid, transferPeer: outId, id: inId, key: 'demo-' + inId } });
+    }
+    if (k === 0) {
+      pushDemo(D(5), 'Regalo di compleanno', -59.99, 'Shopping');
+      pushDemo(D(6), 'Bolletta energia elettrica', -68.35, 'Bollette e utenze');
+      pushDemo(D(7), 'Farmacia', -23.60, 'Salute e benessere');
+      pushDemo(D(8), 'Supermercato', -92.63, 'Alimentari e supermercati', { desc: 'Spesa settimanale' });
+      pushDemo(D(8), 'Cashback carta', 12.50, 'Altre entrate');
+    }
+  }
+  demoTx.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  store.accounts = [
+    { id: 'default', name: 'Conto principale', type: 'bank', initialBalance: 0, currency: 'EUR' },
+    { id: 'risparmio', name: 'Conto risparmio', type: 'savings', initialBalance: 1200, currency: 'EUR' },
+  ];
+  store.tx = demoTx;
+  store.recurrents = [
+    { id: crypto.randomUUID(), nome: 'Affitto mensile', amount: -750, categoria: 'Casa', giorno: 11, cadence: 'monthly', accountId: 'default', attiva: true },
+    { id: crypto.randomUUID(), nome: 'Fibra Internet Casa', amount: -24.99, categoria: 'Bollette e utenze', giorno: 27, cadence: 'monthly', accountId: 'default', attiva: true },
+    { id: crypto.randomUUID(), nome: 'Offerta Mobile', amount: -14.99, categoria: 'Bollette e utenze', giorno: 28, cadence: 'monthly', accountId: 'default', attiva: true },
+    { id: crypto.randomUUID(), nome: 'Musica Premium', amount: -10.99, categoria: 'Tempo libero', giorno: 15, cadence: 'monthly', accountId: 'default', attiva: true },
+    { id: crypto.randomUUID(), nome: 'Palestra FitClub', amount: -29.99, categoria: 'Tempo libero', giorno: 1, cadence: 'monthly', accountId: 'default', attiva: true },
+    { id: crypto.randomUUID(), nome: 'Abbonamento Streaming', amount: -12.99, categoria: 'Tempo libero', giorno: 2, cadence: 'monthly', accountId: 'default', attiva: true },
+  ];
+  const sDemo = store.settings;
+  if (!sDemo.salaryPayer) store.settings = { ...sDemo, salaryPayer: 'Azienda' };
+}
 Object.assign(CATEGORIES, store.customCats);
 // Migrazione PR 3: i vecchi budget per singola categoria diventano budget-entita'
 if (localStorage.getItem('budgetPlans') === null) {
