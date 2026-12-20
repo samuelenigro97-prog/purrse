@@ -8,7 +8,7 @@ import {
   leftAfterFixed, toCSV, parseTags, ACCOUNT_TYPES, ensureAccounts,
   accountBalance, totalBalance, ensureBankAccount, mapBankTx,
   mergeBankTransactions, shouldAutoSyncBank, monthLabelTotals, splitTargets,
-  labelSavingsRate, savingsEnvelope, spendBarTone,
+  labelSavingsRate, savingsEnvelope, spendBarTone, savingsGoalSteps, numUp,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
   learnRule, applyLearnedRules, applyRecurringDetection,
@@ -355,7 +355,7 @@ const acctCard = () => {
     const today = new Date().toISOString().slice(0, 10);
     const accs = S.accountId ? [accById(S.accountId)] : store.accounts;
     const txs = S.accountId ? scopedTx() : store.tx;
-    const fc = forecastMonthEnd(txs, store.recurrents, today, accs, labelOverrides(), CYCLE_START_DAY);
+    const fc = forecastMonthEnd(txs, store.recurrents, today, accs, labelOverrides(), CYCLE_START_DAY, splitPct());
     spend = `<div class="spendrow"><div class="slab">Puoi spendere ancora</div><div class="samt">${eur(fc.safeToSpend)}</div><div class="ssub">fino al ${fullDate(fc.cycleEnd)} · ≈ ${eur(fc.dailyQuota)} al giorno</div></div>`;
   }
   return `<button class="acctcard" data-pickacc="1" aria-label="Cambia conto"><span class="wm">purrse</span><div class="bal">${eur(bal)}</div><div class="pillrow"><span class="pill">${icon('wallet', 15)} ${esc(a ? a.name : 'Tutti i conti')}</span><span class="sub">${a ? esc(ACCOUNT_TYPES[a.type] || 'Conto') : 'Saldo totale'}</span></div>${spend}</button>`;
@@ -371,14 +371,18 @@ const goalArt = () => `<img src="icons/purrse-mascot.webp" width="104" height="1
 // progresso e distanza dal prossimo obiettivo. L'obiettivo è quello di
 // Necessità & Desideri. Il tocco apre Pianificazione.
 const goalCard = () => {
-  const nd = ndData(), mood = monthMood(nd), target = nd.targets.save, saved = Math.max(0, nd.savedReal); // clamp solo grafico: barra e traguardi della card
-  const pct = target > 0 ? Math.min(100, Math.round(saved / target * 100)) : 0, left = target - saved;
-  const miles = [25, 50, 75, 100].map((m, i, arr) => {
-    const hit = target > 0 && saved >= target * m / 100;
+  const nd = ndData(), mood = monthMood(nd), target = nd.targets.save, saved = Math.max(0, nd.savedReal); // clamp solo grafico
+  const today = new Date().toISOString().slice(0, 10);
+  const gs = savingsGoalSteps(scopedTx(), S.month, target, today, labelOverrides(), startDay());
+  const miles = gs.steps.map((hit, i, arr) => {
     const line = i < arr.length - 1 ? `<span class="mline${hit ? ' hit' : ''}"></span>` : '';
     return `<span class="mile${hit ? ' hit' : ''}">${icon(hit ? 'check' : 'lock', 13)}</span>${line}`;
   }).join('');
-  return `<button class="goalcard" data-tab="plan"><span class="gart">${goalArt()}</span><span class="ginfo"><span class="gamt">${num(saved, 0)}€</span><span class="glabel">Risparmio di ${monthLabel(S.month).toLowerCase()} · obiettivo ${num(target, 0)}€</span><span class="gpill">${MOOD_TXT[mood]}</span><span class="miles">${miles}</span><span class="bar"><i style="width:${pct}%;background:var(--grad)"></i></span><span class="gnext">${target <= 0 ? 'Obiettivo da impostare in Necessità &amp; Desideri' : left > 0 ? `Mancano ${num(left, 0)}€ al prossimo obiettivo` : 'Obiettivo raggiunto!'}</span></span></button>`;
+  const next = target <= 0 ? 'Obiettivo da impostare in Necessità &amp; Desideri'
+    : gs.goalReached ? 'Obiettivo raggiunto!'
+    : gs.onTrack ? `Step ${gs.litCount} di 4 · in linea con la quota della settimana ${gs.currentWeek}`
+    : `Step ${gs.litCount} di 4 · sotto la quota della settimana ${gs.currentWeek} (${num(gs.quotas[gs.currentWeek - 1], 0)}€)`;
+  return `<button class="goalcard" data-tab="plan"><span class="gart">${goalArt()}</span><span class="ginfo"><span class="gamt">${num(saved, 0)}€</span><span class="glabel">Risparmio di ${monthLabel(S.month).toLowerCase()} · obiettivo ${num(target, 0)}€</span>${gs.goalReached ? `<span class="gpill">${MOOD_TXT[mood]}</span>` : ''}<span class="miles">${miles}</span><span class="gnext">${next}</span></span></button>`;
 };
 
 // Card Previsione fine ciclo (v0.19, orizzonte ciclo da v0.22, sola
@@ -444,24 +448,9 @@ function dash() {
     q: S.q, type: S.fType, category: S.fCat, tag: S.fTag, starred: S.fStar, unseen: S.fUnseen,
   }).sort((a, b) => b.date.localeCompare(a.date));
 
-  const filterBar = `<div class="fchips">
-    <button class="fchip ${S.fType !== 'all' ? 'on' : ''}" data-pickfilter="type">${esc(TYPE_LABELS[S.fType] || 'Tipo')}</button>
-    <button class="fchip ${S.fCat ? 'on' : ''}" data-pickfilter="cat">${esc(S.fCat || 'Categoria')}</button>
-    ${allTags.length ? `<button class="fchip ${S.fTag ? 'on' : ''}" data-pickfilter="tag">${esc(S.fTag ? '#' + S.fTag : 'Tag')}</button>` : ''}
-    <button class="fchip ${S.fStar ? 'on' : ''}" data-togglestarfilter="1">${icon(S.fStar ? 'star' : 'starOff', 15)} Preferiti</button>
-    <button class="fchip ${S.fUnseen ? 'on' : ''}" data-toggleunseenfilter="1">Non visti</button>
-    ${hasFilters ? `<button class="fchip" data-clearfilters="1">Azzera</button>` : ''}
-  </div>`;
 
   const savedFilters = Array.isArray(store.savedFilters) ? store.savedFilters : [];
   const bulkBar = S.selectMode ? `<div class="bulkbar"><span><b>${S.selectedIds.length}</b> selezionati</span><button class="fchip" data-bulkcat="1">Categoria</button><button class="fchip" data-bulkseen="1">Segna come visti</button><button class="fchip" data-selectexit="1">Esci</button></div>` : '';
-  const savedBar = `<div class="fchips">
-    <button class="fchip ${S.selectMode ? 'on' : ''}" data-selectmode="1">${S.selectMode ? `Selezionati: ${S.selectedIds.length}` : 'Seleziona'}</button>
-    <button class="fchip" data-savefilter="1">Salva filtro</button>
-    ${savedFilters.map(f => `<span class="fchip savedf"><button class="savedf-apply" data-applyfilter="${esc(f.id)}">${esc(f.name)}</button><button class="savedf-del" data-delfilter="${esc(f.id)}" aria-label="Elimina filtro salvato">\u00D7</button></span>`).join('')}
-  </div>
-  ${S.savingFilter ? `<div class="fchips"><input class="search" id="sf-name" placeholder="Nome del filtro" style="flex:1;margin:0;min-width:140px"><button class="fchip on" data-savefilterconfirm="1">Salva</button><button class="fchip" data-savefiltercancel="1">Annulla</button></div>` : ''}
-  ${bulkBar}`;
 
   const emptyMsg = !store.tx.length
     ? `<div class="empty">${mascotImg('neutra', 76)}<br>Nessun movimento salvato.<br>Premi <b>+</b> in basso per inserirne uno oppure vai su <b>Account → Importa</b> per caricare il file della banca.</div>`
@@ -471,8 +460,8 @@ function dash() {
 
   return `${brandHead('Dashboard')}${topChips()}${acctCard()}${store.tx.length ? goalCard() : ''}${store.tx.length ? forecastCard() : ''}${store.tx.length ? alertsCard() : ''}
     <input class="search" id="q" placeholder="Cerca movimenti, tag o note" value="${esc(S.q)}">
-    ${filterBar}
-    ${savedBar}
+    
+    
     ${dayBlocks || emptyMsg}
     <button class="fab" data-add="1" aria-label="Nuovo movimento">${icon('plus', 28)}</button>`;
 }
@@ -584,32 +573,45 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
   // Barra sempre valida 0–100% (v0.27): un reale negativo non deve
   // produrre una width invalida che la CSS rende come barra piena.
   const pctRaw = shownTarget > 0 ? shownReal / shownTarget * 100 : 0;
-  const p = Math.max(0, Math.min(100, pctRaw));
+  let p = Math.max(0, Math.min(100, pctRaw));
   const left = r2(shownTarget - shownReal);
   // Segno vero sull'importo reale (il risparmio può essere negativo);
   // accanto a obiettivo e reale la % sulla base X (entrate del ciclo).
-  const snum = v => `${v < 0 ? '−' : ''}${num(v)}`;
+  const snum = v => numUp(v); // v0.28.2: numUp è già consapevole del segno
   const pctOf = v => (Number(base) || 0) > 0 ? ` · ${Math.round(v / base * 100)}%` : '';
   // Colore barra (v0.27.1): per le SPESE dipende dal riempimento reale
   // (verde <50%, giallo 50–84%, rosso ≥85%, anche oltre il 100%); per il
   // RISPARMIO resta il suo verde: riempirla è l'obiettivo, non un rischio.
-  const barColor = kind === 'save' ? color
+  let barColor = kind === 'save' ? color
     : { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(pctRaw)];
+  // Barra Risparmio (v0.28.2, correzione richiesta): il colore segue
+  // la quota SCALATA della busta (drawn% = scalati/obiettivo), stesse
+  // soglie delle barre spesa — verde <50%, gialla 50–84%, rossa ≥85%:
+  // più la busta scende, più la barra diventa gialla e poi rossa.
+  // Sforata oltre: barra piena rossa, come uno sforamento di spesa.
+  if (kind === 'save' && env) {
+    const drawnPct = shownTarget > 0 ? r2(env.drawn) / shownTarget * 100 : 0;
+    barColor = { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(drawnPct)];
+    if (r2(env.over) > 0) p = 100;
+  }
   // Dicitura di scostamento: le spese sforate restano rosa con «oltre
-  // il budget»; per il Risparmio dalla v0.28 vale il modello a busta
-  // (env): la riga sotto la barra racconta solo la busta — intatta,
-  // scalata dagli sforamenti o esaurita — e la barra è restante/obiettivo.
+  // il budget». Per il Risparmio (modello a busta, env) dalla v0.28.1
+  // il formato è UNIFICATO con gli altri blocchi — a sinistra gli
+  // scalati con la loro % sulla busta, a destra i restanti; niente
+  // diciture speciali. Se la busta è sforata oltre: sinistra rosa
+  // «oltre la busta di Z» e «0,00€ restanti».
   let subRow;
   if (kind === 'save' && env) {
-    const txt = env.drawn <= 0 ? `<span class="good">Busta intatta: ${num(env.remaining)}€</span>`
-      : env.over > 0 ? `<span class="over">Busta esaurita, sforati ${num(env.over)}€ oltre la busta</span>`
-      : `<span>Scalati ${num(env.drawn)}€ dagli sforamenti · restano ${num(env.remaining)}€</span>`;
-    subRow = `<div class="s">${txt}</div>`;
+    const drawn = r2(env.drawn), over = r2(env.over);
+    const pctDrawn = shownTarget > 0 ? Math.round(drawn / shownTarget * 100) : 0;
+    subRow = over > 0
+      ? `<div class="s"><span class="over">${numUp(drawn)}€ scalati · oltre la busta di ${numUp(over)}€</span><span>${numUp(0)}€ restanti</span></div>`
+      : `<div class="s"><span>${numUp(drawn)}€ scalati · ${pctDrawn}%</span><span class="under">${numUp(shownReal)}€ restanti</span></div>`;
   } else {
-    const noteSpan = `<span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span>`;
+    const noteSpan = `<span class="${left < 0 ? 'over' : 'under'}">${numUp(left)}€ ${left < 0 ? overNote : 'restanti'}</span>`;
     subRow = `<div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span>${noteSpan}</div>`;
   }
-  const inner = `<div class="h"><span>${title}</span><b>${num(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${barColor}"></i></div>
+  const inner = `<div class="h"><span>${title}</span><b>${numUp(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${barColor}"></i></div>
   ${subRow}`;
   return drill
     ? `<button class="brow" data-labeldetail="${drill}">${inner}</button>`
@@ -663,7 +665,7 @@ function planCategories() {
 function plan() {
   const nd = ndData();
   const ndSection = `<div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Necessità &amp; Desideri</span></div>
-  <div class="card"><div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate del mese</small></div><div style="text-align:right"><b>${eur(nd.envelope.remaining)}</b><small>risparmiati finora</small></div></div>
+  <div class="card"><div class="bhero"><div style="margin-left:auto;text-align:right"><b>${numUp(nd.totals.income)}€</b><small>entrate del mese</small></div></div>
   <div class="list bare">${ndBlocks(nd)}</div>
   <button class="btn sec2" data-ndset="1">Modifica</button></div>`;
 
@@ -770,13 +772,25 @@ function migrationModal() {
   </div>`;
 }
 
+// Logo della banca collegata (v0.28.2): mappa nome banca (minuscolo,
+// come arriva dallo status del backend) -> asset locale. In Purrse la
+// mappa è VUOTA di proposito: nessun logo reale di banca nel bundle
+// pubblico; chi la usa può aggiungere il proprio asset in
+// icons/banks/<banca>.svg e registrarlo qui. Senza asset: badge
+// generico attuale.
+const BANK_LOGOS = {};
+const bankLogoTile = a => {
+  const src = BANK_LOGOS[String((S.bank && S.bank.bank) || '').trim().toLowerCase()];
+  return src ? `<span class="banklogo"><img src="${src}" alt="${esc(S.bank.bank || 'Banca')}"></span>` : badge('wallet', '#6e349c', 38);
+};
+
 function account() {
   const accs = store.accounts, saldo = totalBalance(accs, store.tx), assetsTot = store.assets.reduce((s, a) => s + a.value, 0);
   const impAcc = S.accountId || accs[0]?.id || 'default';
   return `${brandHead('Account')}
   ${bankCard()}
   <div class="card"><div class="bhero" style="margin-bottom:8px"><h3 style="font-weight:500">Conti</h3><b>${eur(saldo)}</b></div>
-  <div class="list" style="box-shadow:none;padding:0;margin-bottom:8px">${accs.map(a => { const bal = accountBalance(a, store.tx); return `<button class="row" data-editacc="${esc(a.id)}">${badge(a.type === 'cash' ? 'money' : 'wallet', '#6e349c', 38)}<span class="n"><span>${esc(a.name)}</span><small>${ACCOUNT_TYPES[a.type] || 'Conto'}</small></span><span class="a">${eur(bal)}</span></button>`; }).join('')}</div>
+  <div class="list" style="box-shadow:none;padding:0;margin-bottom:8px">${accs.map(a => { const bal = accountBalance(a, store.tx); return `<button class="row" data-editacc="${esc(a.id)}">${a.id === 'bank' ? bankLogoTile(a) : badge(a.type === 'cash' ? 'money' : 'wallet', '#6e349c', 38)}<span class="n"><span>${esc(a.name)}</span><small>${ACCOUNT_TYPES[a.type] || 'Conto'}</small></span><span class="a">${eur(bal)}</span></button>`; }).join('')}</div>
   <button class="btn sec2" data-addacc="1">+ Aggiungi conto</button></div>
   <div class="card"><h3 style="font-weight:500;margin-bottom:6px">Importa movimenti</h3>
   <p class="hint">Dall'home banking esporta i movimenti (XLSX, CSV, OFX o PDF, anche l'estratto conto) e caricali qui. I duplicati vengono ignorati e i dati restano solo su questo dispositivo.</p>
@@ -1076,7 +1090,7 @@ function sectionListScreen(sc) {
 function ndScreen() {
   const nd = ndData();
   return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">Necessità &amp; Desideri</span><span style="width:68px"></span></div>
-  <div class="card"><div class="ndhead">${mascotImg(monthMood(nd), 60)}<div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div><div style="text-align:right"><b>${eur(nd.envelope.remaining)}</b><small>risparmiati</small></div></div></div>
+  <div class="card"><div class="ndhead">${mascotImg(monthMood(nd), 60)}<div class="bhero"><div style="margin-left:auto;text-align:right"><b>${numUp(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div></div></div>
   <div class="list bare">${ndBlocks(nd)}</div>
   <p class="hint" style="margin-top:8px">Le entrate si dividono tra Risparmio, Necessità, Desideri e spese senza etichetta; i trasferimenti interni non contano.</p>
   <button class="btn sec2" data-ndset="1">Modifica</button></div>`;

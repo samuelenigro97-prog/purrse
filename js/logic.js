@@ -2,7 +2,7 @@
 // divisione movimenti, stato budget, andamenti e confronti tra mesi, export.
 // Usata da app.js e coperta da tests/test.mjs.
 
-import { labelForCategory, merchantKey } from './categorize.js';
+import { labelForCategory, merchantKey, isSalaryText } from './categorize.js';
 
 export const isTransfer = t => t && t.type === 'transfer';
 
@@ -680,6 +680,63 @@ export function savingsEnvelope(totals, targets) {
   };
 }
 
+// Formattazione importi della card Necessità & Desideri (v0.28.2,
+// scelta dell'utente): sempre arrotondati all'euro SUPERIORE e senza
+// decimali (1.009,98 -> «1.010», 584,83 -> «585», 250,00 -> «250»,
+// 0 -> «0»). Solo visualizzazione, dedicata a quella card: calcoli e
+// percentuali restano sui valori esatti al centesimo; eur() e le
+// altre schermate non cambiano.
+export function numUp(v) {
+  const n = Number(v) || 0;
+  const up = Math.ceil(Math.abs(n) - 1e-9);
+  // Separatore delle migliaia con punto, formato IT deterministico
+  // (niente toLocaleString: deve rendere uguale ovunque).
+  const grouped = String(up).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return (n < 0 ? '−' : '') + grouped;
+}
+
+// Step settimanali della card obiettivo risparmio (v0.28.2, modello
+// di utente): il ciclo è diviso in 4 settimane (confini: inizio
+// ciclo +7, +14, +21 giorni e fine ciclo). Lo step k si accende SOLO
+// quando: la sua settimana è conclusa, il risparmio a fine di quella
+// settimana (ricostruito dai movimenti del ciclo fino al confine)
+// era >= quota proporzionale (obiettivo × k/4), E il risparmio
+// attuale è ancora >= quella quota — se scende sotto, lo step si
+// spegne («mantenendo il risparmio»). Gli step sono a prefisso: lo
+// step k vale solo se valgono tutti i precedenti. Il risparmio a una
+// data è la somma con segno dei movimenti del ciclo (la stessa
+// misura di monthLabelTotals.saved sul periodo parziale).
+export function savingsGoalSteps(txs, month, target, today, overrides = {}, startDay = 1) {
+  const range = cycleRange(month, startDay);
+  const DAY = 86400000;
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  const now = todayStr(today);
+  const cutoffs = [7, 14, 21].map(d => fmtDay(parseDay(range.start) + d * DAY));
+  cutoffs.push(fmtDay(parseDay(range.end) + DAY)); // confine esclusivo di fine ciclo
+  const inCycle = (txs || []).filter(t => t && !isExcluded(t) && periodOf(t.date, startDay) === month);
+  const savedBefore = c => r2(inCycle.filter(t => t.date < c).reduce((s, t) => s + (Number(t.amount) || 0), 0));
+  const savedNow = r2(inCycle.filter(t => t.date <= now).reduce((s, t) => s + (Number(t.amount) || 0), 0));
+  const tgt = r2(target);
+  const quotas = [1, 2, 3, 4].map(k => r2(tgt * k / 4));
+  const steps = [];
+  let lit = 0;
+  for (let k = 1; k <= 4; k++) {
+    const ok = tgt > 0 && now >= cutoffs[k - 1] && savedBefore(cutoffs[k - 1]) >= quotas[k - 1] && savedNow >= quotas[k - 1];
+    steps.push(Boolean(ok && lit === k - 1));
+    if (steps[k - 1]) lit = k;
+  }
+  const concludedWeeks = cutoffs.filter(c => now >= c).length;
+  const currentWeek = Math.min(4, concludedWeeks + 1);
+  const cycleConcluded = now > range.end;
+  return {
+    steps, litCount: lit, stage: lit,
+    currentWeek, concludedWeeks, cycleConcluded,
+    onTrack: tgt > 0 && savedNow >= r2(tgt * concludedWeeks / 4),
+    goalReached: cycleConcluded && lit === 4,
+    savedNow, quotas, cutoffs, cycleEnd: range.end,
+  };
+}
+
 // Colore della barra di un blocco SPESA in base al riempimento reale
 // (v0.27.1): verde sotto il 50% dell'obiettivo, giallo dal 50% all'84%,
 // rosso dall'85% in su, anche oltre il 100%.
@@ -786,6 +843,15 @@ export function applyLearnedRules(txs, learned) {
   let changed = 0;
   const tx = (txs || []).map(t => {
     if (!t || t.catManual || isTransfer(t)) return t;
+    // REGOLA DURA (v0.28.2): gli accrediti da stipendio (causale da
+    // stipendio o pagatore configurato) stanno SEMPRE in «Stipendio»:
+    // le regole apprese non li toccano, e una categoria di spesa già
+    // applicata da una regola avvelenata viene corretta qui, a ogni
+    // caricamento — vale anche per i movimenti già presenti.
+    if (isSalaryText(t) || isEmployerCredit(t)) {
+      if (t.category !== 'Stipendio') { changed++; return { ...t, category: 'Stipendio' }; }
+      return t;
+    }
     const k = merchantKey(t);
     const target = k ? rules[k] : '';
     if (target && target !== t.category) { changed++; return { ...t, category: target }; }
@@ -939,7 +1005,7 @@ export function categoryAverages(txs, refMonth, months = 6, overrides = {}, star
 // Con startDay 1 il periodo è il mese solare (comportamento storico,
 // identico); con startDay = CYCLE_START_DAY (v0.22) l'orizzonte è la
 // fine del ciclo stipendio: il giorno prima del prossimo stipendio.
-export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {}, startDay = 1) {
+export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {}, startDay = 1, pct = {}) {
   const now = todayStr(today), month = periodOf(now, startDay);
   const range = cycleRange(month, startDay);
   const DAY = 86400000;
@@ -976,33 +1042,48 @@ export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {
       const a = Number(r.amount) || 0; if (a > 0) expectedIncome += a; else expectedOut += Math.abs(a);
     }
   }
-  const variableOf = list => list.reduce((s, t) => { if (!t || isExcluded(t) || t.isRecurring) return s; const a = Number(t.amount) || 0; if (a < 0) return s - a; if (a > 0 && isRefund(t, overrides)) return s - a; return s; }, 0);
+  // Spesa variabile del periodo: uscite non ricorrenti meno i rimborsi
+  // VERI, con lo stesso tetto per categoria di monthLabelTotals
+  // (refundAllocations, v0.27): un accredito scala la spesa solo fino
+  // alla spesa della sua categoria nel periodo. Senza tetto, un
+  // accredito grosso con etichetta (es. lo stipendio finito in una
+  // categoria di spesa da una regola appresa) contava come rimborso
+  // integrale e azzerava la media giornaliera: spesa proiettata 0 e
+  // «saldo previsto» uguale al saldo attuale (bug 21/12/2026).
+  const variableOf = (list, m) => {
+    const allocs = refundAllocations(txs, m, overrides, startDay);
+    return list.reduce((s, t) => { if (!t || isExcluded(t) || t.isRecurring) return s; const a = Number(t.amount) || 0; if (a < 0) return s - a; if (a > 0) return s - (allocs.get(t) || 0); return s; }, 0);
+  };
   const curList = (txs || []).filter(t => t && periodOf(t.date, startDay) === month && t.date <= now);
   const curVarCount = curList.filter(t => !isExcluded(t) && !t.isRecurring && (Number(t.amount) || 0) < 0).length;
-  let dailyAvg = daysElapsed > 0 ? Math.max(0, variableOf(curList)) / daysElapsed : 0;
+  let dailyAvg = daysElapsed > 0 ? Math.max(0, variableOf(curList, month)) / daysElapsed : 0;
   if (daysElapsed < 7 || curVarCount < 3) {
     let tot = 0, days = 0;
-    for (let i = 1; i <= 3; i++) { const m = shiftMonth(month, -i); const ml = (txs || []).filter(t => t && periodOf(t.date, startDay) === m); tot += Math.max(0, variableOf(ml)); const r = cycleRange(m, startDay); days += Math.round((parseDay(r.end) - parseDay(r.start)) / DAY) + 1; }
+    for (let i = 1; i <= 3; i++) { const m = shiftMonth(month, -i); const ml = (txs || []).filter(t => t && periodOf(t.date, startDay) === m); tot += Math.max(0, variableOf(ml, m)); const r = cycleRange(m, startDay); days += Math.round((parseDay(r.end) - parseDay(r.start)) / DAY) + 1; }
     if (days > 0 && tot > 0) dailyAvg = tot / days;
   }
   const projectedVariable = dailyAvg * daysRemaining;
   const availableAfterFixed = balance + expectedIncome - expectedOut;
   const forecast = availableAfterFixed - projectedVariable;
-  // "Puoi spendere ancora" (v0.26.1): quanto resta del budget di QUESTO
-  // ciclo = entrate del ciclo - uscite del ciclo (trasferimenti esclusi,
-  // somma con segno come il "risparmio" di monthLabelTotals), piu' le
-  // entrate ricorrenti ancora attese e meno le uscite ricorrenti ancora
-  // dovute entro fine ciclo. NON e' il saldo: il saldo include i
-  // risparmi dei cicli precedenti, che non sono budget di questo ciclo.
-  // E non dipende dalla proiezione della spesa variabile: quando la
-  // proiezione va a zero, la vecchia formula mostrava l'intero saldo
-  // (bug segnalato il 17/12/2026).
+  // Netto del ciclo (somma con segno dei movimenti del periodo,
+  // trasferimenti esclusi): resta esposto per compatibilità e per le
+  // statistiche, ma NON è più il «puoi spendere ancora».
   let cycleNet = 0;
   for (const t of txs || []) {
     if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) continue;
     cycleNet += Number(t.amount) || 0;
   }
-  const safeToSpend = Math.max(0, cycleNet + expectedIncome - expectedOut);
+  // "Puoi spendere ancora" (v0.28.2, definizione che
+  // sostituisce il netto di ciclo della v0.26.1): è la somma dei
+  // RESTANTI dei due budget di spesa del ciclo — Necessità e
+  // Desideri — dagli stessi totali della card Necessità & Desideri
+  // (monthLabelTotals + splitTargets con le percentuali dell'utente):
+  // quanto spazio di budget resta davvero; un bucket sforato
+  // contribuisce 0, mai un valore negativo. La previsione fine ciclo
+  // qui sopra resta il suo calcolo separato.
+  const ndTotals = monthLabelTotals(txs, month, overrides, startDay);
+  const ndTargets = splitTargets(ndTotals.income, pct);
+  const safeToSpend = Math.max(0, ndTargets.fixed - ndTotals.labels.necessita) + Math.max(0, ndTargets.fun - ndTotals.labels.desideri);
   const dailyQuota = daysRemaining > 0 ? safeToSpend / daysRemaining : safeToSpend;
   return { month, cycleStart: range.start, cycleEnd: range.end, balance, saldo: balance, expectedIncome, entrateAttese: expectedIncome, expectedOut, usciteAttese: expectedOut, projectedVariable, spesaProiettata: projectedVariable, dailyAvg, mediaGiornaliera: dailyAvg, forecast, saldoPrevisto: forecast, cycleNet, nettoCiclo: cycleNet, safeToSpend, dailyQuota, quotaGiornaliera: dailyQuota, daysRemaining, giorniRestanti: daysRemaining };
 }

@@ -8,20 +8,25 @@ export const CATEGORIES = {
   'Alimentari e supermercati': { color: '#7fb069', icon: 'cart', group: 'Altro', sub: 'Supermercato e alimentari' },
   'Ristoranti e bar':         { color: '#e76f51', icon: 'food', group: 'Altro', sub: 'Mangiare fuori, delivery' },
   'Shopping':                 { color: '#8ec9ee', icon: 'bag', group: 'Altro', sub: 'Acquisti, abbigliamento' },
+  'Regali':                   { color: '#d291bc', icon: 'gift', group: 'Altro', sub: 'Regali e doni' },
   'Tempo libero':             { color: '#f5b078', icon: 'sun', group: 'Tempo libero', sub: 'Svago, cultura, abbonamenti' },
   'Casa':                     { color: '#f2994a', icon: 'home', group: 'Bollette e utenze', sub: 'Affitto, mutuo, casa' },
   'Bollette e utenze':        { color: '#b39ddb', icon: 'bolt', group: 'Bollette e utenze', sub: 'Luce, gas, telefono' },
   'Trasporti':                { color: '#f6d34a', icon: 'car', group: 'Trasporti', sub: 'Carburante, mezzi' },
   'Salute e benessere':       { color: '#f19fb8', icon: 'health', group: 'Altro', sub: 'Farmacia, salute, cura di sé' },
+  'Fitness':                  { color: '#f07f13', icon: 'dumbbell', group: 'Altro', sub: 'Palestra, sport, attrezzatura' },
   'Viaggi':                   { color: '#4fb0c6', icon: 'plane', group: 'Altro', sub: 'Voli, hotel, vacanze' },
   'Educazione e formazione':  { color: '#f2705c', icon: 'school', group: 'Altro', sub: 'Scuola, università, corsi' },
   'Contanti e servizi bancari': { color: '#92d68b', icon: 'bank', group: 'Altro', sub: 'Prelievi, bonifici, banca' },
   'Altro':                    { color: '#b0b7c3', icon: 'dots', group: 'Altro', sub: 'Non categorizzato' },
 };
 
-// Migrazione v0.25: vecchie categorie -> nuove categorie. Le
+// Migrazione v0.25: vecchie categorie BuckMe -> categorie BBVA. Le
 // categorie invariate (Stipendio, Casa, Trasporti, Shopping, Altro)
 // non compaiono: restano com'erano.
+// 'Regali' NON è rimappata: dalla v0.28.1 è di nuovo una categoria
+// vera del catalogo (picker + etichetta Necessità), quindi i vecchi
+// movimenti Regali restano Regali e non finiscono in Altro.
 export const CATEGORY_MIGRATION_V25 = {
   'Bonus e interessi': 'Altre entrate',
   'Bollette': 'Bollette e utenze',
@@ -31,7 +36,6 @@ export const CATEGORY_MIGRATION_V25 = {
   'Svago': 'Tempo libero',
   'Salute': 'Salute e benessere',
   'Cura persona': 'Salute e benessere',
-  'Regali': 'Altro',
   'Contanti': 'Contanti e servizi bancari',
   'Bonifici': 'Contanti e servizi bancari',
 };
@@ -91,10 +95,27 @@ export function merchantKey(input) {
   return normalizeText(raw).split(/\s+/).filter(w => w.length > 2).slice(0, 2).join(' ');
 }
 
+// Causali/descrizioni da stipendio: pensione esclusa, sono i termini
+// con cui le banche (IT/ES) descrivono l'accredito dello stipendio.
+const SALARY_TEXT_RE = /stipendio|emolument|salary|payroll|busta paga|nomina|nómina|tredicesima|quattordicesima/;
+
+// Accredito da stipendio? (importo positivo + causale da stipendio).
+// Usato dalla regola dura qui sotto e da logic.js per proteggere gli
+// accrediti stipendio dalle regole apprese.
+export const isSalaryText = t => (Number(t?.amount) || 0) > 0
+  && SALARY_TEXT_RE.test(`${t?.name || ''} ${t?.description || ''}`.toLowerCase());
+
 export function categorize(t, learned = {}, customRules = []) {
   const name = String(t?.name || '');
   const desc = String(t?.description || '');
   const full = `${name} ${desc}`.toLowerCase();
+
+  // 0. REGOLA DURA (v0.28.2): un accredito da stipendio è SEMPRE
+  // «Stipendio» — vince su regole personalizzate e apprese. Lo
+  // stipendio non è una spesa: una regola appresa avvelenata (es.
+  // l'esercente del datore appreso come Shopping da un acquisto in
+  // negozio) non deve mai spostarlo in una categoria di spesa.
+  if (isSalaryText(t)) return 'Stipendio';
 
   // 1. Regole personalizzate dell'utente (massima priorità)
   for (const r of customRules) {
@@ -108,8 +129,8 @@ export function categorize(t, learned = {}, customRules = []) {
   const kDesc = merchantKey(desc);
   if (kDesc && learned[kDesc]) return learned[kDesc];
 
-  // 3. Regole integrate
-  if (t.amount > 0 && /stipendio|emolument|salary|payroll|nomina|nómina/.test(full)) return 'Stipendio';
+  // 3. Regole integrate (gli accrediti da stipendio sono già usciti
+  // alla regola dura, punto 0).
   for (const [cat, re] of RULES) {
     if (re.test(full)) return cat;
   }
@@ -126,13 +147,14 @@ export const CATEGORY_LABELS = {
   'Alimentari e supermercati': 'necessita',
   'Trasporti': 'necessita',
   'Salute e benessere': 'necessita',
+  'Fitness': 'necessita',
   'Contanti e servizi bancari': 'necessita',
   'Educazione e formazione': 'necessita',
+  'Regali': 'necessita',
   'Ristoranti e bar': 'desideri',
   'Tempo libero': 'desideri',
   'Shopping': 'desideri',
   'Viaggi': 'desideri',
-  'Regali': 'necessita',
 };
 
 export const LABEL_NAMES = { necessita: 'Necessità', desideri: 'Desideri' };
