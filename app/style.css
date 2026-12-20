@@ -147,7 +147,7 @@ h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:8px 0 12px}
 .txcard .a.inc{color:var(--p)}
 .txcard.muted .a{color:var(--m);font-weight:500}
 .unseen-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--pink);box-shadow:0 0 6px #ff2e8899;margin-right:6px;vertical-align:middle}
-.pos{color:var(--cyan)}.neg{color:var(--t)}.over{color:var(--pink)}.under{color:var(--cyan)}
+.pos{color:var(--cyan)}.neg{color:var(--t)}.over{color:var(--pink)}.under{color:var(--cyan)}.good{color:var(--g)}
 .ic{display:inline-grid;place-items:center;flex:none}
 .day{display:flex;justify-content:space-between;color:var(--m);font-size:14px;font-weight:500;margin:16px 4px 8px}
 .day span:last-child{font-variant-numeric:tabular-nums}

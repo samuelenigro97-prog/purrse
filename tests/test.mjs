@@ -778,3 +778,36 @@ assert.equal(nd27b.income, 500);
 assert.equal(labelForCategory('Regali'), 'necessita');
 assert.equal(CATEGORY_LABELS['Regali'], 'necessita');
 console.log('ok nd-fix-027');
+
+// v0.27.1: blocco Risparmio positivo sopra obiettivo, tasso del grafico
+// club allineato al motore N&D, colori barra spesa per soglie.
+import { labelSavingsRate, savingsNote, spendBarTone } from '../app/js/logic.js';
+// Dicembre di riferimento: risparmiati 1.469,58 su entrate X 1.768,66 →
+// il grafico deve dire 83%, non 177% (base vecchia).
+const DEC271 = [
+  { id: 'd1', date: '2026-12-10', amount: 1768.66, name: 'Entrate ciclo', category: 'Altre entrate' },
+  { id: 'd2', date: '2026-12-12', amount: -299.08, name: 'Spese varie', category: 'Altro' },
+];
+const dec271 = monthLabelTotals(DEC271, '2026-12');
+assert.equal(Math.round(dec271.saved * 100), 146958);
+assert.equal(Math.round(labelSavingsRate(DEC271, '2026-12') * 100), 83);
+// Stesso motore: il tasso è saved/income di monthLabelTotals, sempre.
+assert.equal(labelSavingsRate(ND27, '2026-12'), nd27.saved / nd27.income);
+assert.equal(labelSavingsRate([], '2026-12'), 0);
+// Risparmio sopra obiettivo = successo (verde), non sforamento.
+const snOver = savingsNote(1469.58, 353.73);
+assert.equal(snOver.state, 'over');
+assert.equal(snOver.left, -1115.85);
+const snUnder = savingsNote(200, 353.73);
+assert.equal(snUnder.state, 'under');
+assert.equal(snUnder.left, 153.73);
+assert.equal(savingsNote(353.73, 353.73).state, 'exact');
+// Soglie colore barra spesa: <50 verde, 50–84 giallo, ≥85 rosso.
+assert.equal(spendBarTone(0), 'green');
+assert.equal(spendBarTone(49), 'green');
+assert.equal(spendBarTone(50), 'yellow');
+assert.equal(spendBarTone(84), 'yellow');
+assert.equal(spendBarTone(85), 'red');
+assert.equal(spendBarTone(100), 'red');
+assert.equal(spendBarTone(137), 'red');
+console.log('ok nd-fix-0271');
