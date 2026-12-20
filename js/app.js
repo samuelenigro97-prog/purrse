@@ -8,6 +8,7 @@ import {
   leftAfterFixed, toCSV, parseTags, ACCOUNT_TYPES, ensureAccounts,
   accountBalance, totalBalance, ensureBankAccount, mapBankTx,
   mergeBankTransactions, shouldAutoSyncBank, monthLabelTotals, splitTargets,
+  labelSavingsRate, savingsNote, spendBarTone,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
   learnRule, applyLearnedRules, applyRecurringDetection,
@@ -571,7 +572,7 @@ const ndData = () => {
 // Blocco con barra obiettivo/reale (barra di avanzamento budget).
 // Con drill ('necessita' | 'desideri') il blocco diventa un pulsante:
 // il tocco apre l'elenco dei movimenti che compongono l'importo.
-function ndBlock(title, real, target, color, realNote, overNote, drill, base) {
+function ndBlock(title, real, target, color, realNote, overNote, drill, base, kind = 'spend') {
   // Importi sempre con i centesimi e differenza calcolata sui valori
   // mostrati (prima arrotondati al centesimo): niente arrotondamenti
   // nascosti tra obiettivo visualizzato e scostamento.
@@ -579,30 +580,53 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base) {
   const shownReal = r2(real), shownTarget = r2(target);
   // Barra sempre valida 0–100% (v0.27): un reale negativo non deve
   // produrre una width invalida che la CSS rende come barra piena.
-  const p = shownTarget > 0 ? Math.max(0, Math.min(100, shownReal / shownTarget * 100)) : 0;
+  const pctRaw = shownTarget > 0 ? shownReal / shownTarget * 100 : 0;
+  const p = Math.max(0, Math.min(100, pctRaw));
   const left = r2(shownTarget - shownReal);
   // Segno vero sull'importo reale (il risparmio può essere negativo);
   // accanto a obiettivo e reale la % sulla base X (entrate del ciclo).
   const snum = v => `${v < 0 ? '−' : ''}${num(v)}`;
   const pctOf = v => (Number(base) || 0) > 0 ? ` · ${Math.round(v / base * 100)}%` : '';
-  const inner = `<div class="h"><span>${title}</span><b>${num(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${color}"></i></div>
-  <div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span></div>`;
+  // Colore barra (v0.27.1): per le SPESE dipende dal riempimento reale
+  // (verde <50%, giallo 50–84%, rosso ≥85%, anche oltre il 100%); per il
+  // RISPARMIO resta il suo verde: riempirla è l'obiettivo, non un rischio.
+  const barColor = kind === 'save' ? color
+    : { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(pctRaw)];
+  // Dicitura di scostamento (v0.27.1): il Risparmio sopra obiettivo è un
+  // successo (verde, «Obiettivo superato di…»), sotto obiettivo è neutro
+  // («Mancano…»); le spese sforate restano rosa con «oltre il budget».
+  let noteSpan;
+  if (kind === 'save') {
+    const sn = savingsNote(shownReal, shownTarget);
+    noteSpan = sn.state === 'over' ? `<span class="good">Obiettivo superato di ${num(sn.left)}€</span>`
+      : sn.state === 'exact' ? `<span class="good">Obiettivo raggiunto</span>`
+      : `<span>Mancano ${num(sn.left)}€ all’obiettivo</span>`;
+  } else {
+    noteSpan = `<span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span>`;
+  }
+  const inner = `<div class="h"><span>${title}</span><b>${num(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${barColor}"></i></div>
+  <div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span>${noteSpan}</div>`;
   return drill
     ? `<button class="brow" data-labeldetail="${drill}">${inner}</button>`
     : `<div class="brow" style="cursor:default">${inner}</div>`;
 }
 
 const ndBlocks = nd => `
-  ${ndBlock('Risparmio', nd.savedReal, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income)}
+  ${ndBlock('Risparmio', nd.savedReal, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income, 'save')}
   ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita', nd.totals.income)}
   ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income)}
   <button class="ndnote" data-labeldetail="unlabeled"><span>Senza etichetta (Bonifici, Altro)</span><span>${num(nd.totals.unlabeled)}€${(nd.totals.income || 0) > 0 ? ` · ${Math.round(nd.totals.unlabeled / nd.totals.income * 100)}%` : ''}</span></button>`;
 
 function savingsClub() {
   const months = [...new Set(store.tx.map(t => periodOf(t.date, startDay())))].sort().filter(m => m <= S.month).slice(-10);
-  const rates = months.map(m => [m, Math.max(0, stats(m).rate)]), max = Math.max(.01, ...rates.map(r => r[1]));
-  const { rate } = stats(S.month), club = rate >= .1 ? Math.floor(rate * 10) * 10 : 0;
-  let streak = 0; for (let m = S.month; stats(m).tx.length && stats(m).rate >= .1; m = shiftM(m, -1)) streak++;
+  // Tasso con lo stesso motore della sezione Necessità & Desideri
+  // (v0.27.1: monthLabelTotals via labelSavingsRate, base X corretta):
+  // prima stats() usava la base vecchia e dicembre usciva 177% invece
+  // del ~83% coerente con la card sotto. Periodo e grafica invariati.
+  const ndRate = m => labelSavingsRate(scopedTx(), m, labelOverrides(), startDay());
+  const rates = months.map(m => [m, Math.max(0, ndRate(m))]), max = Math.max(.01, ...rates.map(r => r[1]));
+  const rate = ndRate(S.month), club = rate >= .1 ? Math.floor(rate * 10) * 10 : 0;
+  let streak = 0; for (let m = S.month; inMonth(m).length && ndRate(m) >= .1; m = shiftM(m, -1)) streak++;
   return `<div class="card"><div class="club"><div><h3>Il tuo club<br>del risparmio</h3><div class="rate" style="margin-top:10px;padding:0"><span class="bd"><span>${icon('award', 17)}${club}%</span><span>${icon('fire', 17)}${streak} ${streak === 1 ? 'mese' : 'mesi'}</span></span></div></div>
     <div class="medal">${club}<small>% club</small></div></div></div>
   <div class="card"><div class="bars">${rates.map(([m, r]) => `<div>${Math.round(r * 100)}%<i style="height:${r / max * 100 * .72}%"></i><span>${new Date(m + '-15').toLocaleDateString('it-IT', { month: 'short' }).replace('.', '')}</span></div>`).join('')}</div></div>`;
@@ -652,7 +676,7 @@ function plan() {
     <div class="mini"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="#8883" stroke-width="10"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="${totalS > totalB ? '#ff2e88' : '#7c3aed'}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C * pctB / 100} ${C}"/></svg><span>${pctB}%</span></div>
     <div style="text-align:right"><b>${num(totalB, 0)}€</b><small>budget totale</small></div></div>
     <svg viewBox="0 0 300 110" style="width:100%;margin-top:12px"><line x1="0" x2="300" y1="${100 - totalB / mx * 90}" y2="${100 - totalB / mx * 90}" stroke="#7c3aed" stroke-dasharray="4 5"/><polygon points="0,110 ${pts} 300,110" fill="#7c3aed" opacity=".12"/><polyline points="${pts}" fill="none" stroke="#7c3aed" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg></div>
-    <div class="list bare">${plans.map(b => { const s = spentOf(b), st = budgetStatus(s, b.limit, b.alert || 80), left = st.left, p = Math.min(100, st.pct), c = left < 0 ? '#ff2e88' : st.level === 'warn' ? '#ffb020' : '#7c3aed';
+    <div class="list bare">${plans.map(b => { const s = spentOf(b), st = budgetStatus(s, b.limit, b.alert || 80), left = st.left, p = Math.min(100, st.pct), c = { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(st.pct)];
       const first = (b.categorie || [])[0] || 'Altro', extra = (b.categorie || []).length > 1 ? ` +${b.categorie.length - 1}` : '';
       return `<button class="brow" data-budplan="${esc(b.id)}"><div class="h">${badge(cat(first).icon, cat(first).color, 34)}<span>${esc(b.nome)}${extra}</span><b>${num(b.limit, 0)}€</b></div><div class="bar" style="${left < 0 ? 'background:var(--rl)' : ''}"><i style="width:${p}%;background:${c}"></i></div>
       <div class="s"><span>${num(s)}€ spesi</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? 'oltre il budget' : 'sotto il budget'}</span></div></button>`; }).join('')}</div>` : '';

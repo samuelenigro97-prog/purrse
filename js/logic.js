@@ -635,6 +635,33 @@ export function sectionMovements(txs, month, sel = {}, overrides = {}, startDay 
   });
 }
 
+// Tasso di risparmio del periodo con lo stesso motore di Necessità &
+// Desideri (v0.27.1): risparmiato / entrate X di monthLabelTotals. Lo usa
+// il grafico mensile del club del risparmio in Pianificazione, così il
+// grafico e la sezione sotto non raccontano più due basi diverse (prima
+// il grafico usava stats(): dicembre usciva 177% invece di ~83%).
+export function labelSavingsRate(txs, month, overrides = {}, startDay = 1) {
+  const t = monthLabelTotals(txs, month, overrides, startDay);
+  return t.income > 0 ? t.saved / t.income : 0;
+}
+
+// Stato del blocco Risparmio rispetto all'obiettivo (v0.27.1): superare
+// l'obiettivo di risparmio è un SUCCESSO, non uno sforamento.
+// left > 0 manca ancora, left < 0 obiettivo superato, left = 0 esatto.
+export function savingsNote(saved, target) {
+  const left = Math.round(((Number(target) || 0) - (Number(saved) || 0)) * 100) / 100;
+  return { left, state: left < 0 ? 'over' : left > 0 ? 'under' : 'exact' };
+}
+
+// Colore della barra di un blocco SPESA in base al riempimento reale
+// (v0.27.1): verde sotto il 50% dell'obiettivo, giallo dal 50% all'84%,
+// rosso dall'85% in su, anche oltre il 100%.
+// La barra Risparmio è esclusa: resta verde, riempirla è l'obiettivo.
+export function spendBarTone(pct) {
+  const p = Number(pct) || 0;
+  return p >= 85 ? 'red' : p >= 50 ? 'yellow' : 'green';
+}
+
 // Obiettivi in euro dalle percentuali sulle entrate (default 20/50/30).
 export function splitTargets(income, pct = {}) {
   const n = (x, d) => (x === undefined || x === null || Number.isNaN(+x)) ? d : +x;
