@@ -232,16 +232,44 @@ assert.deepEqual(Object.keys(LABEL_NAMES).sort(), ['desideri', 'necessita']);
 console.log('ok label-migration');
 
 
-// v0.25: la vecchia categoria Regali (v0.16) non esiste nel nuovo set
-// di categorie: la migrazione la rimappa in Altro e la regola integrata
-// per le gift card punta a Shopping.
+// v0.28.1: audit completo del catalogo categorie. «Regali» esisteva
+// solo in CATEGORY_LABELS e nella mappa di migrazione, ma NON in
+// CATEGORIES: non era selezionabile dal picker. Ora è una categoria
+// completa (icona gift, sottotitolo, colore), la migrazione NON la
+// rimappa più in Altro e la sua etichetta resta 'necessita' (conta
+// nelle Necessità). «Fitness» non esisteva in nessuna mappa: creata
+// ex novo con la stessa etichetta di Salute e benessere ('necessita'),
+// icona dumbbell disegnata nel set interno, riquadro arancione.
 import { CATEGORIES, migrateCategoryName } from '../app/js/categorize.js';
-assert.equal(CATEGORIES['Regali'], undefined);
-assert.equal(migrateCategoryName('Regali'), 'Altro');
+assert.ok(CATEGORIES['Regali']);
+assert.equal(CATEGORIES['Regali'].icon, 'gift');
+assert.equal(CATEGORIES['Regali'].sub, 'Regali e doni');
+assert.equal(migrateCategoryName('Regali'), 'Regali');
 assert.equal(CATEGORIES['Shopping'].icon, 'bag');
 assert.equal(labelForCategory('Shopping'), 'desideri');
-assert.equal(categorize({ name: 'Gift card', description: 'Gift card Amazon regalo', amount: -25 }), 'Shopping');
-console.log('ok regali-migrati');
+assert.equal(labelForCategory('Regali'), 'necessita');
+assert.ok(CATEGORIES['Fitness']);
+assert.equal(CATEGORIES['Fitness'].icon, 'dumbbell');
+assert.equal(CATEGORIES['Fitness'].sub, 'Palestra, sport, attrezzatura');
+assert.equal(labelForCategory('Fitness'), 'necessita');
+assert.equal(labelForCategory('Fitness'), labelForCategory('Salute e benessere'));
+// Completezza: ogni categoria del picker ha icona, colore, gruppo e
+// sottotitolo; nessuna chiave della mappa di migrazione è una
+// categoria viva (niente alias/doppioni nel picker).
+for (const [name, c] of Object.entries(CATEGORIES)) {
+  assert.ok(c.icon && c.color && c.group && c.sub, 'categoria incompleta: ' + name);
+}
+for (const alias of Object.keys(CATEGORY_MIGRATION_V25)) {
+  assert.equal(CATEGORIES[alias], undefined, 'alias nel picker: ' + alias);
+}
+// Un movimento Regali e uno Fitness fluiscono nelle Necessità.
+const ltRF = monthLabelTotals([
+  { date: '2026-03-05', amount: -50, category: 'Regali' },
+  { date: '2026-03-06', amount: -30, category: 'Fitness' },
+  { date: '2026-03-07', amount: -45, category: 'Alimentari e supermercati' },
+], '2026-03');
+assert.deepEqual(ltRF.labels, { necessita: 125, desideri: 0 });
+console.log('ok catalogo-categorie-0281');
 
 // v0.16: apprendimento — la regola vale per i movimenti futuri (categorize)
 // e si applica subito a quelli esistenti simili; la scelta manuale vince
@@ -442,7 +470,7 @@ assert.equal(fc.daysRemaining, 16);
 assert.equal(Math.round(fc.dailyAvg * 100), 2000); // 300 euro variabili in 15 giorni
 assert.equal(Math.round(fc.projectedVariable * 100), 32000);
 assert.equal(Math.round(fc.forecast * 100), Math.round((fc.balance + 1000 - 600 - 320) * 100));
-assert.equal(Math.round(fc.safeToSpend * 100), Math.round((-312.99 + 1000 - 600) * 100)); // v0.26.1: netto del ciclo + attese - dovute
+assert.equal(fc.safeToSpend, 0); // v0.28.2: senza percentuali N&D passate, lo spendable (restanti Nec+Des) è 0
 assert.equal(Math.round(fc.dailyQuota * 100), Math.round(fc.safeToSpend / 16 * 100));
 assert.equal(fc.saldoPrevisto, fc.forecast);
 console.log("ok forecast");
@@ -455,7 +483,7 @@ const fcOld = forecastMonthEnd([
   { id: "o3", date: "2026-12-03", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati", accountId: "default" },
 ], [], "2026-12-15", [{ id: "default", name: "Conto", initialBalance: 0 }]);
 assert.equal(Math.round(fcOld.balance * 100), 507000);
-assert.equal(Math.round(fcOld.safeToSpend * 100), 7000);
+assert.equal(Math.round(fcOld.safeToSpend * 100), 5000); // v0.28.2: restanti Nec (obiettivo 100, spesi 50) + Des (0)
 console.log("ok safeToSpend ciclo");
 
 // v0.19: medie per categoria — media mensile netta, rimborsi a scalare.
@@ -712,7 +740,7 @@ console.log('ok forecast-cycle');
 // v0.25: categorie — set completo di 14 categorie, colori tutti
 // distinti, icone presenti, mappa di migrazione completa sulle nuove.
 import { CATEGORY_MIGRATION_V25 } from '../app/js/categorize.js';
-const CATS_V25 = ['Stipendio', 'Altre entrate', 'Alimentari e supermercati', 'Ristoranti e bar', 'Shopping', 'Tempo libero', 'Casa', 'Bollette e utenze', 'Trasporti', 'Salute e benessere', 'Viaggi', 'Educazione e formazione', 'Contanti e servizi bancari', 'Altro'];
+const CATS_V25 = ['Stipendio', 'Altre entrate', 'Alimentari e supermercati', 'Ristoranti e bar', 'Shopping', 'Regali', 'Tempo libero', 'Casa', 'Bollette e utenze', 'Trasporti', 'Salute e benessere', 'Fitness', 'Viaggi', 'Educazione e formazione', 'Contanti e servizi bancari', 'Altro'];
 assert.deepEqual(Object.keys(CATEGORIES), CATS_V25);
 assert.equal(new Set(CATS_V25.map(c => CATEGORIES[c].color)).size, CATS_V25.length);
 for (const c of CATS_V25) { assert.ok(CATEGORIES[c].icon && CATEGORIES[c].sub, c); }
@@ -869,3 +897,173 @@ assert.equal(out28.env.drawn, 350);
 assert.equal(out28.env.remaining, 0);
 assert.equal(out28.env.over, 150);
 console.log('ok nd-busta-028');
+
+// v0.28.1: card N&D unificata — via il doppione "risparmiati" negli
+// header (card e schermata), blocco Risparmio nello stesso formato
+// degli altri blocchi (scalati/restanti), niente più "Busta intatta".
+import { readFileSync } from 'node:fs';
+const appSrc0281 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+assert.equal(appSrc0281.includes('risparmiati finora'), false);
+assert.equal(appSrc0281.includes('<small>risparmiati</small>'), false);
+assert.equal(appSrc0281.includes('Busta intatta'), false);
+assert.ok(appSrc0281.includes('${numUp(drawn)}€ scalati · oltre la busta di'));
+assert.ok(appSrc0281.includes('${numUp(drawn)}€ scalati · ${pctDrawn}%'));
+assert.ok(appSrc0281.includes('spendBarTone(drawnPct)'));
+assert.ok(appSrc0281.includes("kind === 'save' ? ' saveblock' : ''"));
+const iconsSrc0281 = readFileSync(new URL('../app/js/icons.js', import.meta.url), 'utf8');
+assert.ok(iconsSrc0281.includes('dumbbell:'));
+console.log('ok nd-unificata-0281');
+
+// v0.28.1: FORECAST — i «rimborsi» nella spesa variabile hanno il
+// tetto per categoria (refundAllocations), come in monthLabelTotals
+// dalla v0.27. Bug reale 21/12: stipendio finito in Shopping (regola
+// appresa) contato come rimborso integrale -> variabile negativa ->
+// media giornaliera 0 -> spesa proiettata 0 -> «saldo previsto»
+// UGUALE al saldo attuale (2.437,14), impossibile con 20 giorni di
+// spesa davanti. (forecastMonthEnd è già importata al blocco PR 3.)
+const FC_BUG = [
+  { id: 's1', date: '2026-12-10', amount: 1416, name: 'Stipendio', category: 'Shopping' },
+  { id: 's2', date: '2026-12-11', amount: -100, name: 'Acquisto', category: 'Shopping' },
+  { id: 's3', date: '2026-12-12', amount: -200, name: 'Spesa', category: 'Alimentari e supermercati' },
+  { id: 's4', date: '2026-12-13', amount: -50, name: 'Svago', category: 'Tempo libero' },
+  { id: 's5', date: '2026-12-14', amount: -300, name: 'Affitto', category: 'Casa' },
+];
+const fcBug = forecastMonthEnd(FC_BUG, [], '2026-12-20', [], {}, 10);
+assert.equal(fcBug.expectedIncome, 0);
+assert.equal(fcBug.balance, 766);
+assert.ok(fcBug.projectedVariable > 0);
+assert.ok(fcBug.forecast < fcBug.balance);
+// Numeri esatti: variabile = 650 lorde - 100 di accredito con tetto
+// (cap = spesa Shopping del ciclo) = 550; media 550/11 giorni;
+// proiezione su 20 giorni restanti = 1.000; previsione 766 - 1.000.
+assert.equal(Math.round(fcBug.dailyAvg * 100), 5000);
+assert.equal(Math.round(fcBug.projectedVariable), 1000);
+assert.equal(Math.round(fcBug.forecast), -234);
+// Invariante di sanità permanente: senza entrate attese nel resto del
+// ciclo e con spesa proiettata > 0, la previsione è SEMPRE sotto il
+// saldo attuale.
+const FC_ONLY_OUT = [
+  { id: 'o1', date: '2026-12-11', amount: -90, name: 'Spesa', category: 'Alimentari e supermercati' },
+  { id: 'o2', date: '2026-12-12', amount: -60, name: 'Bus', category: 'Trasporti' },
+  { id: 'o3', date: '2026-12-13', amount: -30, name: 'Caffè', category: 'Ristoranti e bar' },
+];
+const fcOut = forecastMonthEnd(FC_ONLY_OUT, [], '2026-12-20', [], {}, 10);
+assert.equal(fcOut.expectedIncome, 0);
+assert.ok(fcOut.projectedVariable > 0);
+assert.ok(fcOut.forecast < fcOut.balance);
+// Ricorrente positiva FUORI finestra (una-tantum nel ciclo
+// successivo): non entra nelle entrate attese.
+const fcOutside = forecastMonthEnd(FC_ONLY_OUT, [
+  { id: 'rp1', nome: 'Regalo nonna', categoria: 'Altre entrate', amount: 200, attiva: true, cadence: 'once', date: '2027-01-15' },
+], '2026-12-20', [], {}, 10);
+assert.equal(fcOutside.expectedIncome, 0);
+// Rimborso vero entro il tetto: scala la spesa variabile (e solo di
+// quello): -30 di proiezione su 11 giorni trascorsi x 20 restanti.
+const FC_REF_BASE = [
+  { id: 't1', date: '2026-12-11', amount: -100, name: 'Acquisto', category: 'Shopping' },
+  { id: 't2', date: '2026-12-12', amount: -200, name: 'Spesa', category: 'Alimentari e supermercati' },
+  { id: 't3', date: '2026-12-13', amount: -300, name: 'Affitto', category: 'Casa' },
+];
+const fcNoRef = forecastMonthEnd(FC_REF_BASE, [], '2026-12-20', [], {}, 10);
+const fcRef = forecastMonthEnd([...FC_REF_BASE, { id: 't4', date: '2026-12-14', amount: 30, name: 'Reso', category: 'Shopping' }], [], '2026-12-20', [], {}, 10);
+assert.ok(fcRef.projectedVariable < fcNoRef.projectedVariable);
+assert.equal(Math.round((fcNoRef.projectedVariable - fcRef.projectedVariable) * 100), Math.round(30 / 11 * 20 * 100));
+console.log('ok forecast-0281');
+
+// v0.28.2: «PUOI SPENDERE ANCORA» = somma dei RESTANTI dei budget
+// Necessità e Desideri del ciclo (nuova definizione, sostituisce
+// il netto di ciclo): replica dei totali reali della card N&D.
+const SP_REAL = [
+  { id: 'p1', date: '2026-12-10', amount: 1768.66, name: 'Entrate ciclo', category: 'Altre entrate' },
+  { id: 'p2', date: '2026-12-12', amount: -225.15, name: 'Spesa', category: 'Alimentari e supermercati' },
+  { id: 'p3', date: '2026-12-13', amount: -50, name: 'Svago', category: 'Tempo libero' },
+  { id: 'p4', date: '2026-12-14', amount: -23.93, name: 'Acquisto', category: 'Shopping' },
+];
+const fcSpend = forecastMonthEnd(SP_REAL, [], '2026-12-20', [], {}, 10, {});
+assert.equal(Math.round(fcSpend.safeToSpend * 100), 111585); // 659,18 (884,33-225,15) + 456,67 (530,60-73,93), come in app
+assert.equal(Math.round(fcSpend.dailyQuota * 100), Math.round(1115.85 / 20 * 100)); // quota giornaliera sui giorni restanti
+// Un bucket sforato contribuisce 0, mai un negativo.
+const fcOver2 = forecastMonthEnd([
+  { id: 'p5', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
+  { id: 'p6', date: '2026-12-12', amount: -400, name: 'Svago', category: 'Tempo libero' },
+  { id: 'p7', date: '2026-12-13', amount: -100, name: 'Spesa', category: 'Alimentari e supermercati' },
+], [], '2026-12-20', [], {}, 10, {});
+assert.equal(Math.round(fcOver2.safeToSpend * 100), 40000); // Desideri 400 > obiettivo 300 -> 0; Necessità 500-100 = 400
+console.log('ok spendable-0282');
+
+// v0.28.2: regola dura stipendio (dati generici) — vince su regole
+// apprese e personalizzate; la categoria Stipendio non ha etichetta.
+import { categorize as categorizeHard, isSalaryText } from '../app/js/categorize.js';
+import { applyLearnedRules as applyLR2 } from '../app/js/logic.js';
+const SAL_TX = { name: 'Datore', description: 'ACCREDITO STIPENDIO MENSILE', amount: 1416, category: 'Altro' };
+assert.equal(isSalaryText(SAL_TX), true);
+assert.equal(categorizeHard(SAL_TX, { datore: 'Shopping' }), 'Stipendio');
+assert.equal(categorizeHard(SAL_TX, {}, [{ match: 'datore', category: 'Shopping' }]), 'Stipendio');
+assert.equal(categorizeHard({ name: 'Azienda', description: 'TREDICESIMA MENSILITA', amount: 800 }), 'Stipendio');
+assert.equal(labelForCategory('Stipendio'), null);
+assert.equal(labelForCategory('Altre entrate'), null);
+const lrIn = [{ id: 's1', date: '2026-12-10', amount: 1416, name: 'Datore', description: 'ACCREDITO STIPENDIO', category: 'Shopping' },
+              { id: 's2', date: '2026-12-11', amount: -30, name: 'Supermercato', description: 'Supermercato', category: 'Tempo libero' }];
+const lrOut = applyLR2(lrIn, { datore: 'Shopping', supermercato: 'Alimentari e supermercati' });
+assert.equal(lrOut.changed, 2);
+assert.equal(lrOut.tx[0].category, 'Stipendio');
+assert.equal(lrOut.tx[1].category, 'Alimentari e supermercati');
+const salTotals = monthLabelTotals(lrOut.tx, '2026-12');
+assert.equal(Math.round(salTotals.income * 100), 141600);
+assert.deepEqual(sectionMovements(lrOut.tx, '2026-12', 'necessita'), []);
+assert.deepEqual(sectionMovements(lrOut.tx, '2026-12', 'desideri'), []);
+console.log('ok stipendio-duro-0282');
+
+// v0.28.2: step settimanali dell'obiettivo risparmio.
+import { savingsGoalSteps } from '../app/js/logic.js';
+const gsTxs = [
+  { date: '2026-12-10', amount: 1000, name: 'Stipendio', category: 'Stipendio' },
+  { date: '2026-12-12', amount: -100, name: 'Spesa', category: 'Casa' },
+  { date: '2026-12-20', amount: -50, name: 'Spesa', category: 'Casa' },
+];
+const gs1 = savingsGoalSteps(gsTxs, '2026-12', 400, '2026-12-21', {}, 10);
+assert.deepEqual(gs1.steps, [true, false, false, false]);
+assert.equal(gs1.litCount, 1);
+assert.equal(gs1.stage, 1);
+assert.equal(gs1.currentWeek, 2);
+assert.equal(gs1.concludedWeeks, 1);
+assert.equal(gs1.onTrack, true);
+assert.equal(gs1.goalReached, false);
+const gs2 = savingsGoalSteps([...gsTxs, { date: '2026-12-21', amount: -850, name: 'Maxi spesa', category: 'Casa' }], '2026-12', 400, '2026-12-21', {}, 10);
+assert.deepEqual(gs2.steps, [false, false, false, false]);
+assert.equal(gs2.onTrack, false);
+const gs3 = savingsGoalSteps(gsTxs, '2026-12', 400, '2026-12-18', {}, 10);
+assert.equal(gs3.steps[0], true);
+assert.equal(gs3.concludedWeeks, 1);
+const gs4 = savingsGoalSteps(gsTxs, '2026-12', 400, '2027-01-15', {}, 10);
+assert.equal(gs4.cycleConcluded, true);
+assert.deepEqual(gs4.steps, [true, true, true, true]);
+assert.equal(gs4.goalReached, true);
+console.log('ok goal-steps-0282');
+
+// v0.28.2: markup — via i filtri dalla Dashboard, header N&D a destra,
+// meccanismo logo banca SENZA asset reali nel bundle pubblico.
+assert.equal(appSrc0281.includes('const filterBar'), false);
+assert.equal(appSrc0281.includes('const savedBar'), false);
+assert.equal(appSrc0281.includes('BANK_LOGOS'), true);
+assert.equal(appSrc0281.includes('bankLogoTile'), true);
+assert.equal(appSrc0281.split('margin-left:auto;text-align:right').length - 1, 2);
+const swSrc0282 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+assert.equal(swSrc0282.includes('banks/'), false);
+const goalSeg = appSrc0281.slice(appSrc0281.indexOf('const goalCard'), appSrc0281.indexOf('const forecastCard'));
+assert.equal(goalSeg.includes('class="bar"'), false);
+assert.ok(goalSeg.includes('savingsGoalSteps'));
+assert.ok(goalSeg.includes('goalArt()'));
+console.log('ok dashboard-0282');
+
+// v0.28.2: numUp — importi card N&D all'euro superiore, interi puri.
+import { numUp } from '../app/js/logic.js';
+assert.equal(numUp(1009.98), '1.010');
+assert.equal(numUp(584.83), '585');
+assert.equal(numUp(250), '250');
+assert.equal(numUp(250.00), '250');
+assert.equal(numUp(0), '0');
+assert.equal(numUp(353.73), '354');
+assert.equal(numUp(1768.66), '1.769');
+assert.equal(numUp(-0.4), '−1');
+console.log('ok numup-0282');

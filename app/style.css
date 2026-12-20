@@ -155,6 +155,8 @@ h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:8px 0 12px}
 .search::placeholder{color:var(--m)}
 .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(82px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;border:1px solid #ffffff26;background:var(--grad);color:#fff;display:grid;place-items:center;box-shadow:0 8px 24px #6e349c70,0 2px 6px #0006;z-index:4}
 .bhero{display:flex;justify-content:space-between;align-items:center}
+.banklogo{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:10px;background:#fff;box-shadow:inset 0 0 0 1px var(--line);flex:none}
+.banklogo img{max-width:34px;max-height:34px;display:block}
 .bhero b{font-size:21px;font-weight:600;display:block;font-variant-numeric:tabular-nums}.bhero small{color:var(--m);font-size:14px}
 .mini{position:relative;width:64px;height:64px}.mini svg{transform:rotate(-90deg);width:100%;height:100%}.mini span{position:absolute;inset:0;display:grid;place-items:center;font-size:14px;font-weight:600}
 .bar{height:10px;border-radius:999px;background:var(--pl);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;border-radius:999px}
