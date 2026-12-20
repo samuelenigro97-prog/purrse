@@ -780,6 +780,8 @@ assert.equal(CATEGORY_LABELS['Regali'], 'necessita');
 console.log('ok nd-fix-027');
 
 // v0.27.1: blocco Risparmio positivo sopra obiettivo, tasso del grafico
+// (v0.28: la card non usa più savingsNote — sostituita dalla busta,
+// blocco nd-busta-028 in fondo; qui restano i contratti degli helper.)
 // club allineato al motore N&D, colori barra spesa per soglie.
 import { labelSavingsRate, savingsNote, spendBarTone } from '../app/js/logic.js';
 // Dicembre di riferimento: risparmiati 1.469,58 su entrate X 1.768,66 →
@@ -811,3 +813,59 @@ assert.equal(spendBarTone(85), 'red');
 assert.equal(spendBarTone(100), 'red');
 assert.equal(spendBarTone(137), 'red');
 console.log('ok nd-fix-0271');
+
+// v0.28: modello a BUSTA per il Risparmio della card Necessità &
+// Desideri: la busta parte dall'obiettivo e scende SOLO di sforamenti
+// Necessità/Desideri oltre i loro obiettivi e delle spese senza
+// etichetta per intero. Header della card e blocco Risparmio mostrano
+// il restante della busta (savingsEnvelope.remaining), non più il
+// netto reale.
+import { savingsEnvelope } from '../app/js/logic.js';
+const PCT28 = { save: 20, fixed: 50, fun: 30 };
+const envOf28 = txs => {
+  const t = monthLabelTotals(txs, '2026-12');
+  return { t, env: savingsEnvelope(t, splitTargets(t.income, PCT28)) };
+};
+// Caso di riferimento: entrate 1.768,66; Necessità 225,15 su 884,33 e
+// Desideri 73,93 su 530,60, entrambi SOTTO budget; senza etichetta 0
+// → busta intatta a 353,73, anche se il netto reale (1.469,58) supera
+// l'obiettivo: la busta non si gonfia col netto, scende solo con gli
+// sforamenti.
+const REAL28 = [
+  { id: 'r1', date: '2026-12-10', amount: 1768.66, name: 'Entrate ciclo', category: 'Altre entrate' },
+  { id: 'r2', date: '2026-12-12', amount: -225.15, name: 'Spesa', category: 'Alimentari e supermercati' },
+  { id: 'r3', date: '2026-12-13', amount: -50, name: 'Svago', category: 'Tempo libero' },
+  { id: 'r4', date: '2026-12-14', amount: -23.93, name: 'Acquisto', category: 'Shopping' },
+];
+const real28 = envOf28(REAL28);
+assert.equal(Math.round(real28.t.saved * 100), 146958); // netto reale invariato
+assert.equal(real28.env.target, 353.73);
+assert.equal(real28.env.drawn, 0);
+assert.equal(real28.env.remaining, 353.73); // = header «risparmiati finora»
+assert.equal(real28.env.over, 0);
+// Sforamento Desideri di 100 → la busta scende di 100.
+const over28 = envOf28([
+  { id: 'o1', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
+  { id: 'o2', date: '2026-12-12', amount: -400, name: 'Svago', category: 'Tempo libero' }, // obiettivo Des 300
+]);
+assert.equal(over28.env.overDes, 100);
+assert.equal(over28.env.drawn, 100);
+assert.equal(over28.env.remaining, 100); // obiettivo busta 200 − 100
+// Senza etichetta 50 → attinge alla busta per intero.
+const unl28 = envOf28([
+  { id: 'u1', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
+  { id: 'u2', date: '2026-12-12', amount: -50, name: 'Bonifico', category: 'Altro' },
+]);
+assert.equal(unl28.env.unlabeled, 50);
+assert.equal(unl28.env.drawn, 50);
+assert.equal(unl28.env.remaining, 150);
+// Sforamenti oltre la busta → restante 0 e over = sforato oltre la busta.
+const out28 = envOf28([
+  { id: 'e1', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
+  { id: 'e2', date: '2026-12-12', amount: -550, name: 'Svago', category: 'Tempo libero' }, // sfora Des di 250, busta 200
+  { id: 'e3', date: '2026-12-13', amount: -600, name: 'Spesa', category: 'Alimentari e supermercati' }, // sfora Nec di 100
+]);
+assert.equal(out28.env.drawn, 350);
+assert.equal(out28.env.remaining, 0);
+assert.equal(out28.env.over, 150);
+console.log('ok nd-busta-028');

@@ -8,7 +8,7 @@ import {
   leftAfterFixed, toCSV, parseTags, ACCOUNT_TYPES, ensureAccounts,
   accountBalance, totalBalance, ensureBankAccount, mapBankTx,
   mergeBankTransactions, shouldAutoSyncBank, monthLabelTotals, splitTargets,
-  labelSavingsRate, savingsNote, spendBarTone,
+  labelSavingsRate, savingsEnvelope, spendBarTone,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
   learnRule, applyLearnedRules, applyRecurringDetection,
@@ -566,13 +566,16 @@ const ndData = () => {
     // v0.27: segno vero (entrate − uscite del ciclo): niente clamp qui,
     // chi disegna barre/percentuali limita localmente la sola grafica.
     savedReal: totals.saved,
+    // v0.28: busta Risparmio della card — parte dall'obiettivo e scende
+    // solo di sforamenti Necessità/Desideri e spese senza etichetta.
+    envelope: savingsEnvelope(totals, targets),
   };
 };
 
 // Blocco con barra obiettivo/reale (barra di avanzamento budget).
 // Con drill ('necessita' | 'desideri') il blocco diventa un pulsante:
 // il tocco apre l'elenco dei movimenti che compongono l'importo.
-function ndBlock(title, real, target, color, realNote, overNote, drill, base, kind = 'spend') {
+function ndBlock(title, real, target, color, realNote, overNote, drill, base, kind = 'spend', env = null) {
   // Importi sempre con i centesimi e differenza calcolata sui valori
   // mostrati (prima arrotondati al centesimo): niente arrotondamenti
   // nascosti tra obiettivo visualizzato e scostamento.
@@ -592,30 +595,33 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
   // RISPARMIO resta il suo verde: riempirla è l'obiettivo, non un rischio.
   const barColor = kind === 'save' ? color
     : { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(pctRaw)];
-  // Dicitura di scostamento (v0.27.1): il Risparmio sopra obiettivo è un
-  // successo (verde, «Obiettivo superato di…»), sotto obiettivo è neutro
-  // («Mancano…»); le spese sforate restano rosa con «oltre il budget».
-  let noteSpan;
-  if (kind === 'save') {
-    const sn = savingsNote(shownReal, shownTarget);
-    noteSpan = sn.state === 'over' ? `<span class="good">Obiettivo superato di ${num(sn.left)}€</span>`
-      : sn.state === 'exact' ? `<span class="good">Obiettivo raggiunto</span>`
-      : `<span>Mancano ${num(sn.left)}€ all’obiettivo</span>`;
+  // Dicitura di scostamento: le spese sforate restano rosa con «oltre
+  // il budget»; per il Risparmio dalla v0.28 vale il modello a busta
+  // (env): la riga sotto la barra racconta solo la busta — intatta,
+  // scalata dagli sforamenti o esaurita — e la barra è restante/obiettivo.
+  let subRow;
+  if (kind === 'save' && env) {
+    const txt = env.drawn <= 0 ? `<span class="good">Busta intatta: ${num(env.remaining)}€</span>`
+      : env.over > 0 ? `<span class="over">Busta esaurita, sforati ${num(env.over)}€ oltre la busta</span>`
+      : `<span>Scalati ${num(env.drawn)}€ dagli sforamenti · restano ${num(env.remaining)}€</span>`;
+    subRow = `<div class="s">${txt}</div>`;
   } else {
-    noteSpan = `<span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span>`;
+    const noteSpan = `<span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span>`;
+    subRow = `<div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span>${noteSpan}</div>`;
   }
   const inner = `<div class="h"><span>${title}</span><b>${num(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${barColor}"></i></div>
-  <div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span>${noteSpan}</div>`;
+  ${subRow}`;
   return drill
     ? `<button class="brow" data-labeldetail="${drill}">${inner}</button>`
-    : `<div class="brow" style="cursor:default">${inner}</div>`;
+    : `<div class="brow${kind === 'save' ? ' saveblock' : ''}" style="cursor:default">${inner}</div>`;
 }
 
+// v0.28: la riga «Senza etichetta» non si mostra più nella card: quelle
+// spese restano nei conti interni e scalano la busta Risparmio.
 const ndBlocks = nd => `
-  ${ndBlock('Risparmio', nd.savedReal, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income, 'save')}
+  ${ndBlock('Risparmio', nd.envelope.remaining, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income, 'save', nd.envelope)}
   ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita', nd.totals.income)}
-  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income)}
-  <button class="ndnote" data-labeldetail="unlabeled"><span>Senza etichetta (Bonifici, Altro)</span><span>${num(nd.totals.unlabeled)}€${(nd.totals.income || 0) > 0 ? ` · ${Math.round(nd.totals.unlabeled / nd.totals.income * 100)}%` : ''}</span></button>`;
+  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income)}`;
 
 function savingsClub() {
   const months = [...new Set(store.tx.map(t => periodOf(t.date, startDay())))].sort().filter(m => m <= S.month).slice(-10);
@@ -657,7 +663,7 @@ function planCategories() {
 function plan() {
   const nd = ndData();
   const ndSection = `<div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Necessità &amp; Desideri</span></div>
-  <div class="card"><div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate del mese</small></div><div style="text-align:right"><b>${eur(nd.savedReal)}</b><small>risparmiati finora</small></div></div>
+  <div class="card"><div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate del mese</small></div><div style="text-align:right"><b>${eur(nd.envelope.remaining)}</b><small>risparmiati finora</small></div></div>
   <div class="list bare">${ndBlocks(nd)}</div>
   <button class="btn sec2" data-ndset="1">Modifica</button></div>`;
 
@@ -1070,7 +1076,7 @@ function sectionListScreen(sc) {
 function ndScreen() {
   const nd = ndData();
   return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">Necessità &amp; Desideri</span><span style="width:68px"></span></div>
-  <div class="card"><div class="ndhead">${mascotImg(monthMood(nd), 60)}<div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div><div style="text-align:right"><b>${eur(nd.savedReal)}</b><small>risparmiati</small></div></div></div>
+  <div class="card"><div class="ndhead">${mascotImg(monthMood(nd), 60)}<div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div><div style="text-align:right"><b>${eur(nd.envelope.remaining)}</b><small>risparmiati</small></div></div></div>
   <div class="list bare">${ndBlocks(nd)}</div>
   <p class="hint" style="margin-top:8px">Le entrate si dividono tra Risparmio, Necessità, Desideri e spese senza etichetta; i trasferimenti interni non contano.</p>
   <button class="btn sec2" data-ndset="1">Modifica</button></div>`;

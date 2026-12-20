@@ -160,6 +160,7 @@ h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:8px 0 12px}
 .bar{height:10px;border-radius:999px;background:var(--pl);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;border-radius:999px}
 .brow{padding:13px 0;border-bottom:1px solid var(--line);width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left;display:block}
 .brow:last-child{border:0}
+.brow.saveblock{border-top:1px solid var(--line)}
 .brow .h{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:600}.brow .h b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
 .brow .s{display:flex;justify-content:space-between;color:var(--m);font-size:14px;margin-top:7px;font-variant-numeric:tabular-nums}
 .rec.paid{background:var(--gl);border:1px solid var(--gline)}

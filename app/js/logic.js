@@ -648,9 +648,36 @@ export function labelSavingsRate(txs, month, overrides = {}, startDay = 1) {
 // Stato del blocco Risparmio rispetto all'obiettivo (v0.27.1): superare
 // l'obiettivo di risparmio è un SUCCESSO, non uno sforamento.
 // left > 0 manca ancora, left < 0 obiettivo superato, left = 0 esatto.
+// Dalla v0.28 la card Necessità & Desideri usa il modello a busta
+// (savingsEnvelope qui sotto); questo helper resta per compatibilità.
 export function savingsNote(saved, target) {
   const left = Math.round(((Number(target) || 0) - (Number(saved) || 0)) * 100) / 100;
   return { left, state: left < 0 ? 'over' : left > 0 ? 'under' : 'exact' };
+}
+
+// Busta Risparmio (v0.28): la busta parte dall'obiettivo di risparmio
+// (splitTargets.save) e scende SOLO di tre cose: lo sforamento
+// Necessità oltre il suo obiettivo, lo sforamento Desideri oltre il
+// suo obiettivo e le spese senza etichetta per intero (sono fuori
+// budget: attingono alla busta, come se lo sforamento si pagasse coi
+// soldi messi da parte). Finché i blocchi sotto restano nei loro
+// budget la busta resta intatta, anche se il risparmio netto reale è
+// più alto: il netto reale (saved di monthLabelTotals) NON è la busta
+// e continua a vivere in Panoramica («Puoi spendere ancora») e nelle
+// statistiche. Se lo scalato supera la busta, remaining è 0 e over
+// dice di quanto si è sforato oltre.
+export function savingsEnvelope(totals, targets) {
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  const target = r2(targets && targets.save);
+  const overNec = r2(Math.max(0, r2(totals && totals.labels && totals.labels.necessita) - r2(targets && targets.fixed)));
+  const overDes = r2(Math.max(0, r2(totals && totals.labels && totals.labels.desideri) - r2(targets && targets.fun)));
+  const unlabeled = r2(totals && totals.unlabeled);
+  const drawn = r2(overNec + overDes + unlabeled);
+  return {
+    target, drawn, overNec, overDes, unlabeled,
+    remaining: r2(Math.max(0, target - drawn)),
+    over: r2(Math.max(0, drawn - target)),
+  };
 }
 
 // Colore della barra di un blocco SPESA in base al riempimento reale
