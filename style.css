@@ -95,7 +95,7 @@
 body{font:16px -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Segoe UI",system-ui,sans-serif;background:var(--bg);background-image:radial-gradient(ellipse 90% 340px at 50% -110px,var(--glow),transparent 72%);background-repeat:no-repeat;color:var(--t);padding-bottom:calc(88px + env(safe-area-inset-bottom));-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 body.subscreen{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
 body.subscreen nav{display:none}
-main{max-width:640px;margin:0 auto;padding:max(14px,env(safe-area-inset-top)) 16px 24px}
+main{max-width:640px;margin:0 auto;padding:max(10px,env(safe-area-inset-top)) 16px 24px}
 button{font:inherit;color:inherit;cursor:pointer}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;background:var(--nav);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
 nav div{display:flex;width:100%;max-width:640px}
@@ -103,14 +103,15 @@ nav button{position:relative;flex:1;display:flex;flex-direction:column;align-ite
 nav button.on{color:var(--t);font-weight:600}
 nav button.on svg{color:var(--p)}
 nav button.on::before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);width:22px;height:2.5px;border-radius:99px;background:var(--grad)}
-h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:8px 0 12px}
+/* v0.28.4: header compatto (titolo, logo e pill piu' piccoli e fitti) */
+h1{font-size:22px;font-weight:700;letter-spacing:-.02em;margin:4px 0 8px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.brandmark{display:inline-flex;align-items:center;gap:7px;color:var(--m);font-size:15px;font-weight:700;letter-spacing:-.01em;text-transform:lowercase;user-select:none}
-.brandmark .bico{width:24px;height:24px;border-radius:6px;background:var(--brand);overflow:hidden;display:inline-block;flex:none}
-.brandmark img{width:24px;height:24px;display:block}
-.chips{display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap}
-.chip{display:inline-flex;align-items:center;gap:6px;background:var(--p);color:#fff;border-radius:999px;padding:8px 13px;font-size:14px;font-weight:600;border:0;min-height:38px;box-shadow:0 2px 8px #6e349c40}
-.chip.nav{padding:8px 11px;font-weight:700;background:var(--pl);color:var(--p);box-shadow:none}
+.brandmark{display:inline-flex;align-items:center;gap:6px;color:var(--m);font-size:13px;font-weight:700;letter-spacing:-.01em;text-transform:lowercase;user-select:none}
+.brandmark .bico{width:20px;height:20px;border-radius:5px;background:var(--brand);overflow:hidden;display:inline-block;flex:none}
+.brandmark img{width:20px;height:20px;display:block}
+.chips{display:flex;gap:6px;margin-bottom:10px;align-items:center;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--p);color:#fff;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600;border:0;min-height:30px;box-shadow:0 2px 8px #6e349c40}
+.chip.nav{padding:5px 9px;font-weight:700;background:var(--pl);color:var(--p);box-shadow:none}
 .fchips{display:flex;gap:7px;overflow-x:auto;padding-bottom:4px;margin-bottom:10px;scrollbar-width:none}
 .fchips::-webkit-scrollbar{display:none}
 .fchip{display:inline-flex;align-items:center;gap:5px;background:var(--card);color:var(--m);border:1px solid var(--line);border-radius:999px;padding:8px 12px;font-size:13.5px;font-weight:500;white-space:nowrap;min-height:38px}
