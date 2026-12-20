@@ -370,7 +370,7 @@ const goalArt = () => `<img src="icons/purrse-mascot.webp" width="104" height="1
 // progresso e distanza dal prossimo obiettivo. L'obiettivo è quello di
 // Necessità & Desideri. Il tocco apre Pianificazione.
 const goalCard = () => {
-  const nd = ndData(), mood = monthMood(nd), target = nd.targets.save, saved = nd.savedReal;
+  const nd = ndData(), mood = monthMood(nd), target = nd.targets.save, saved = Math.max(0, nd.savedReal); // clamp solo grafico: barra e traguardi della card
   const pct = target > 0 ? Math.min(100, Math.round(saved / target * 100)) : 0, left = target - saved;
   const miles = [25, 50, 75, 100].map((m, i, arr) => {
     const hit = target > 0 && saved >= target * m / 100;
@@ -562,33 +562,41 @@ const ndData = () => {
     totals, targets,
     necSpent: totals.labels.necessita,
     desSpent: totals.labels.desideri,
-    savedReal: Math.max(0, totals.saved),
+    // v0.27: segno vero (entrate − uscite del ciclo): niente clamp qui,
+    // chi disegna barre/percentuali limita localmente la sola grafica.
+    savedReal: totals.saved,
   };
 };
 
 // Blocco con barra obiettivo/reale (barra di avanzamento budget).
 // Con drill ('necessita' | 'desideri') il blocco diventa un pulsante:
 // il tocco apre l'elenco dei movimenti che compongono l'importo.
-function ndBlock(title, real, target, color, realNote, overNote, drill) {
+function ndBlock(title, real, target, color, realNote, overNote, drill, base) {
   // Importi sempre con i centesimi e differenza calcolata sui valori
   // mostrati (prima arrotondati al centesimo): niente arrotondamenti
   // nascosti tra obiettivo visualizzato e scostamento.
   const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
   const shownReal = r2(real), shownTarget = r2(target);
-  const p = shownTarget > 0 ? Math.min(100, shownReal / shownTarget * 100) : 0;
+  // Barra sempre valida 0–100% (v0.27): un reale negativo non deve
+  // produrre una width invalida che la CSS rende come barra piena.
+  const p = shownTarget > 0 ? Math.max(0, Math.min(100, shownReal / shownTarget * 100)) : 0;
   const left = r2(shownTarget - shownReal);
-  const inner = `<div class="h"><span>${title}</span><b>${num(shownTarget)}€</b></div><div class="bar"><i style="width:${p}%;background:${color}"></i></div>
-  <div class="s"><span>${num(shownReal)}€ ${realNote}</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span></div>`;
+  // Segno vero sull'importo reale (il risparmio può essere negativo);
+  // accanto a obiettivo e reale la % sulla base X (entrate del ciclo).
+  const snum = v => `${v < 0 ? '−' : ''}${num(v)}`;
+  const pctOf = v => (Number(base) || 0) > 0 ? ` · ${Math.round(v / base * 100)}%` : '';
+  const inner = `<div class="h"><span>${title}</span><b>${num(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${color}"></i></div>
+  <div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span><span class="${left < 0 ? 'over' : 'under'}">${num(left)}€ ${left < 0 ? overNote : 'restanti'}</span></div>`;
   return drill
     ? `<button class="brow" data-labeldetail="${drill}">${inner}</button>`
     : `<div class="brow" style="cursor:default">${inner}</div>`;
 }
 
 const ndBlocks = nd => `
-  ${ndBlock('Risparmio', nd.savedReal, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo')}
-  ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita')}
-  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri')}
-  <button class="ndnote" data-labeldetail="unlabeled"><span>Senza etichetta (Bonifici, Altro)</span><span>${num(nd.totals.unlabeled)}€</span></button>`;
+  ${ndBlock('Risparmio', nd.savedReal, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income)}
+  ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita', nd.totals.income)}
+  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income)}
+  <button class="ndnote" data-labeldetail="unlabeled"><span>Senza etichetta (Bonifici, Altro)</span><span>${num(nd.totals.unlabeled)}€${(nd.totals.income || 0) > 0 ? ` · ${Math.round(nd.totals.unlabeled / nd.totals.income * 100)}%` : ''}</span></button>`;
 
 function savingsClub() {
   const months = [...new Set(store.tx.map(t => periodOf(t.date, startDay())))].sort().filter(m => m <= S.month).slice(-10);
@@ -625,7 +633,7 @@ function planCategories() {
 function plan() {
   const nd = ndData();
   const ndSection = `<div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Necessità &amp; Desideri</span></div>
-  <div class="card"><div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate del mese</small></div><div style="text-align:right"><b>${num(nd.savedReal)}€</b><small>risparmiati finora</small></div></div>
+  <div class="card"><div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate del mese</small></div><div style="text-align:right"><b>${eur(nd.savedReal)}</b><small>risparmiati finora</small></div></div>
   <div class="list bare">${ndBlocks(nd)}</div>
   <button class="btn sec2" data-ndset="1">Modifica</button></div>`;
 
@@ -1038,7 +1046,7 @@ function sectionListScreen(sc) {
 function ndScreen() {
   const nd = ndData();
   return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">Necessità &amp; Desideri</span><span style="width:68px"></span></div>
-  <div class="card"><div class="ndhead">${mascotImg(monthMood(nd), 60)}<div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div><div style="text-align:right"><b>${num(nd.savedReal)}€</b><small>risparmiati</small></div></div></div>
+  <div class="card"><div class="ndhead">${mascotImg(monthMood(nd), 60)}<div class="bhero"><div><b>${num(nd.totals.income)}€</b><small>entrate di ${monthLabel(S.month).toLowerCase()}</small></div><div style="text-align:right"><b>${eur(nd.savedReal)}</b><small>risparmiati</small></div></div></div>
   <div class="list bare">${ndBlocks(nd)}</div>
   <p class="hint" style="margin-top:8px">Le entrate si dividono tra Risparmio, Necessità, Desideri e spese senza etichetta; i trasferimenti interni non contano.</p>
   <button class="btn sec2" data-ndset="1">Modifica</button></div>`;

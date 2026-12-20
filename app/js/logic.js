@@ -545,18 +545,47 @@ export function migrateLabelOverrides(overrides = {}) {
   return out;
 }
 
+// Rimborsi veri del periodo (v0.27): un accredito con etichetta (isRefund)
+// netta il totale speso SOLO fino alla spesa della SUA categoria nello
+// stesso periodo — oltre quel tetto non è un rimborso ma un'entrata vera
+// (es. uno stipendio finito per sbaglio in «Shopping» non può azzerare i
+// Desideri né gonfiare il risparmio: netta al massimo la spesa Shopping
+// del periodo, il resto è entrata). Gli accrediti si consumano in ordine
+// di data (FIFO) contro il tetto di categoria. Restituisce una Map dal
+// movimento alla quota nettata (0 o assente = nessuna quota).
+export function refundAllocations(txs, month, overrides = {}, startDay = 1) {
+  const ov = migrateLabelOverrides(overrides);
+  const inPeriod = (txs || []).filter(t => t && !isExcluded(t) && periodOf(t.date, startDay) === month);
+  const capByCat = new Map();
+  for (const t of inPeriod) {
+    const a = Number(t.amount) || 0;
+    if (a < 0) capByCat.set(t.category, (capByCat.get(t.category) || 0) + (-a));
+  }
+  const allocs = new Map();
+  const refunds = inPeriod.filter(t => isRefund(t, ov))
+    .sort((x, y) => String(x.date).localeCompare(String(y.date)));
+  for (const t of refunds) {
+    const cap = capByCat.get(t.category) || 0;
+    const alloc = Math.min(cap, Number(t.amount) || 0);
+    if (alloc > 0) { allocs.set(t, alloc); capByCat.set(t.category, cap - alloc); }
+  }
+  return allocs;
+}
+
 // Totali del mese divisi per etichetta (Necessità/Desideri), uscite
 // senza etichetta a parte ed entrate: trasferimenti interni e movimenti
 // esclusi dalle statistiche restano fuori da tutto. Gli override passati
 // vengono prima normalizzati con migrateLabelOverrides, così i dati
 // salvati dalle versioni precedenti (blocco "Obblighi") contano già
 // come Necessità anche senza una migrazione esplicita a monte.
-// Totali NETTI: un rimborso (entrata con etichetta) scala dal totale
-// della sua etichetta e dal totale speso, e non conta come entrata;
-// se i rimborsi superano la spesa l'etichetta va negativa (è un credito).
+// Totali NETTI con tetto (v0.27): un rimborso scala dal totale della sua
+// etichetta e dal totale speso solo per la quota nettata da
+// refundAllocations (mai oltre la spesa della sua categoria); l'eccedenza
+// è entrata vera e alza la base income. I bucket non vanno mai sotto zero.
 // Identità: income = saved + necessita + desideri + unlabeled.
 export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
   const ov = migrateLabelOverrides(overrides);
+  const allocs = refundAllocations(txs, month, ov, startDay);
   const labels = { necessita: 0, desideri: 0 };
   let unlabeled = 0, income = 0, spent = 0;
   for (const t of txs || []) {
@@ -568,9 +597,12 @@ export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
       if (l && labels[l] !== undefined) labels[l] += -a;
       else unlabeled += -a;
     } else if (a > 0) {
-      const l = labelForCategory(t.category, ov);
-      if (l && labels[l] !== undefined) { labels[l] -= a; spent -= a; }
-      else income += a;
+      const alloc = allocs.get(t) || 0;
+      if (alloc > 0) {
+        const l = labelForCategory(t.category, ov);
+        if (l && labels[l] !== undefined) { labels[l] -= alloc; spent -= alloc; }
+        income += a - alloc;
+      } else income += a;
     }
   }
   return { labels, unlabeled, income, spent, saved: income - spent };
@@ -580,21 +612,25 @@ export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
 // Necessità & Desideri di Pianificazione e dalle righe categoria di
 // Panoramica. sel.label: 'necessita' | 'desideri' | null (senza etichetta);
 // sel.category: nome della categoria. Per etichette e categorie compongono
-// il totale netto sia le uscite sia i rimborsi (entrate con quella
-// etichetta, o con quella categoria se hanno un'etichetta); per "senza
-// etichetta" solo le uscite, come il totale mostrato. Trasferimenti ed
-// esclusi dalle statistiche restano fuori, come nei totali.
+// il totale netto le uscite e i soli rimborsi veri (v0.27: accrediti con
+// quota nettata > 0 in refundAllocations); un accredito generico finito in
+// una categoria di spesa (es. stipendio in «Shopping») NON compone il
+// totale: è entrata, non rimborso. Per "senza etichetta" solo le uscite,
+// come il totale mostrato. Trasferimenti ed esclusi dalle statistiche
+// restano fuori, come nei totali.
 export function sectionMovements(txs, month, sel = {}, overrides = {}, startDay = 1) {
   const ov = migrateLabelOverrides(overrides);
+  const allocs = refundAllocations(txs, month, ov, startDay);
   return (txs || []).filter(t => {
     if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) return false;
     const a = Number(t.amount) || 0;
+    const nettato = (allocs.get(t) || 0) > 0;
     if (sel.category) {
       if (t.category !== sel.category) return false;
-      return a < 0 || isRefund(t, ov);
+      return a < 0 || nettato;
     }
     const l = labelForCategory(t.category, ov);
-    if (sel.label) return l === sel.label;
+    if (sel.label) return l === sel.label && (a < 0 || nettato);
     return !l && a < 0;
   });
 }

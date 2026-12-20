@@ -332,19 +332,26 @@ assert.equal(isRefund(RT[6]), false);  // trasferimento interno
 assert.equal(isRefund(RT[1]), false);  // uscita, non entrata
 // Il rimborso resta un'entrata per il saldo del conto (contabilità invariata)
 assert.equal(accountBalance({ id: 'default', initialBalance: 0 }, RT.map(t => ({ ...t, accountId: 'default' }))), 2180);
-// Rimborsi oltre la spesa: il totale va negativo (credito), non si blocca a zero
+// Rimborsi oltre la spesa della stessa categoria (v0.27): il rimborso
+// netta solo fino al tetto della spesa; l'eccedenza è entrata vera e il
+// bucket non va mai negativo.
 const rtOver = monthLabelTotals([
   { date: '2026-03-03', amount: -50, name: 'Netflix', category: 'Tempo libero' },
   { date: '2026-03-10', amount: 80, name: 'Rimborso', category: 'Tempo libero' },
 ], '2026-03');
-assert.equal(rtOver.labels.desideri, -30);
-assert.equal(rtOver.spent, -30);
-// Rimborso in un'altra etichetta: scala la sua, non questa
+assert.equal(rtOver.labels.desideri, 0);
+assert.equal(rtOver.spent, 0);
+assert.equal(rtOver.income, 30); // 80 - 50 nettati: l'eccedenza alza la base
+assert.equal(rtOver.saved, 30);
+// Rimborso in una categoria senza spesa nel periodo: tetto zero, quindi
+// non netta nulla ed è entrata piena; l'altra etichetta resta intatta.
 const rtOther = monthLabelTotals([
   { date: '2026-03-03', amount: -200, name: 'Shopping vario', category: 'Shopping' },
   { date: '2026-03-10', amount: 20, name: 'Rimborso farmacia', category: 'Salute e benessere' },
 ], '2026-03');
-assert.deepEqual(rtOther.labels, { necessita: -20, desideri: 200 });
+assert.deepEqual(rtOther.labels, { necessita: 0, desideri: 200 });
+assert.equal(rtOther.income, 20);
+assert.equal(rtOther.spent, 200);
 // Override utente che toglie l'etichetta: il "rimborso" torna entrata piena
 const rtOv = monthLabelTotals(RT, '2026-03', { Shopping: '' });
 assert.deepEqual(rtOv.labels, { necessita: 100, desideri: 0 });
@@ -723,3 +730,51 @@ assert.equal(labelForCategory('Viaggi'), 'desideri');
 assert.equal(labelForCategory('Educazione e formazione'), 'necessita');
 assert.equal(labelForCategory('Altre entrate'), null);
 console.log('ok bank-categories');
+
+// v0.27: fix Necessità & Desideri — gli accrediti con categoria di spesa
+// NON sono rimborsi illimitati. Caso reale: stipendio e bonifici finiti in
+// categorie Desideri producevano bucket Desideri -866,33 e "risparmiati"
+// 1.469,58 su entrate di 828,40. Ora: tetto per categoria, eccedenza =
+// entrata vera, quadratura esatta.
+import { refundAllocations } from '../app/js/logic.js';
+const ND27 = [
+  { id: 'n1', date: '2026-12-10', amount: 828.40, name: 'Altre entrate', category: 'Altre entrate' },
+  { id: 'n2', date: '2026-12-11', amount: -225.15, name: 'Spesa necessita', category: 'Alimentari e supermercati' },
+  { id: 'n3', date: '2026-12-12', amount: -100, name: 'Acquisto shop', category: 'Shopping' },
+  { id: 'n4', date: '2026-12-13', amount: 866.33, name: 'Accredito vario', category: 'Shopping' },
+  { id: 'n5', date: '2026-12-14', amount: -50, name: 'Netflix', category: 'Tempo libero' },
+  { id: 'n6', date: '2026-12-15', amount: -70, name: 'Bonifico amico', category: 'Altro' },
+];
+const nd27 = monthLabelTotals(ND27, '2026-12');
+// L'accredito Shopping netta solo la spesa Shopping (100): bucket a zero,
+// mai negativo; i restanti 766,33 sono entrata vera e alzano la base X.
+assert.equal(nd27.labels.desideri, 50); // solo Tempo libero: Shopping nettato a 0
+assert.equal(nd27.labels.necessita, 225.15);
+assert.equal(nd27.unlabeled, 70);
+assert.equal(Math.round(nd27.income * 100), 159473); // 828,40 + 766,33
+assert.equal(Math.round(nd27.spent * 100), 34515);   // 225,15 + 50 + 70 (Shopping nettato via)
+// Risparmio effettivo = entrate totali - uscite totali, mai oltre le entrate
+assert.equal(Math.round(nd27.saved * 100), Math.round((828.40 + 866.33 - 445.15) * 100));
+assert.ok(nd27.saved <= 828.40 + 866.33);
+// Quadratura: Necessità + Desideri + Senza etichetta + Risparmio = X
+assert.equal(Math.round((nd27.labels.necessita + nd27.labels.desideri + nd27.unlabeled + nd27.saved) * 100), Math.round(nd27.income * 100));
+// Allocazioni: quota nettata per movimento, FIFO per data nella categoria
+const alloc27 = refundAllocations(ND27, '2026-12');
+assert.equal(alloc27.get(ND27[3]), 100);
+assert.equal(alloc27.get(ND27[0]), undefined);
+// Drill-down Desideri: uscite + accredito con quota nettata; l'accredito
+// senza quota (tetto zero) resta fuori dal drill-down della sua sezione.
+assert.deepEqual(idsOf(sectionMovements(ND27, '2026-12', { label: 'desideri' })), ['n3', 'n4', 'n5']);
+const ND27b = [
+  { id: 'm1', date: '2026-12-12', amount: -200, name: 'Acquisto shop', category: 'Shopping' },
+  { id: 'm2', date: '2026-12-13', amount: 500, name: 'Stipendio errato', category: 'Tempo libero' },
+];
+assert.deepEqual(idsOf(sectionMovements(ND27b, '2026-12', { label: 'desideri' })), ['m1']);
+assert.deepEqual(idsOf(sectionMovements(ND27b, '2026-12', { category: 'Tempo libero' })), []);
+const nd27b = monthLabelTotals(ND27b, '2026-12');
+assert.equal(nd27b.labels.desideri, 200);
+assert.equal(nd27b.income, 500);
+// Regali → Necessità: bucket delle spese obbligatorie.
+assert.equal(labelForCategory('Regali'), 'necessita');
+assert.equal(CATEGORY_LABELS['Regali'], 'necessita');
+console.log('ok nd-fix-027');
