@@ -132,6 +132,7 @@ export const CATEGORY_LABELS = {
   'Tempo libero': 'desideri',
   'Shopping': 'desideri',
   'Viaggi': 'desideri',
+  'Regali': 'necessita',
 };
 
 export const LABEL_NAMES = { necessita: 'Necessità', desideri: 'Desideri' };
