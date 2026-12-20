@@ -238,8 +238,9 @@ console.log('ok label-migration');
 // completa (icona gift, sottotitolo, colore), la migrazione NON la
 // rimappa più in Altro e la sua etichetta resta 'necessita' (conta
 // nelle Necessità). «Fitness» non esisteva in nessuna mappa: creata
-// ex novo con la stessa etichetta di Salute e benessere ('necessita'),
-// icona dumbbell disegnata nel set interno, riquadro arancione.
+// ex novo (etichetta prima 'necessita' come Salute e benessere, poi
+// corretta da Samuele 21/12 -> 'desideri', fix v0.28.4), icona
+// dumbbell disegnata nel set interno, riquadro arancione.
 import { CATEGORIES, migrateCategoryName } from '../app/js/categorize.js';
 assert.ok(CATEGORIES['Regali']);
 assert.equal(CATEGORIES['Regali'].icon, 'gift');
@@ -251,8 +252,8 @@ assert.equal(labelForCategory('Regali'), 'necessita');
 assert.ok(CATEGORIES['Fitness']);
 assert.equal(CATEGORIES['Fitness'].icon, 'dumbbell');
 assert.equal(CATEGORIES['Fitness'].sub, 'Palestra, sport, attrezzatura');
-assert.equal(labelForCategory('Fitness'), 'necessita');
-assert.equal(labelForCategory('Fitness'), labelForCategory('Salute e benessere'));
+assert.equal(labelForCategory('Fitness'), 'desideri'); // correzione Samuele 21/12: Fitness e' Desideri
+assert.equal(labelForCategory('Salute e benessere'), 'necessita'); // Salute resta Necessita': si sposta solo Fitness
 // Completezza: ogni categoria del picker ha icona, colore, gruppo e
 // sottotitolo; nessuna chiave della mappa di migrazione è una
 // categoria viva (niente alias/doppioni nel picker).
@@ -262,13 +263,14 @@ for (const [name, c] of Object.entries(CATEGORIES)) {
 for (const alias of Object.keys(CATEGORY_MIGRATION_V25)) {
   assert.equal(CATEGORIES[alias], undefined, 'alias nel picker: ' + alias);
 }
-// Un movimento Regali e uno Fitness fluiscono nelle Necessità.
+// Flussi: Regali e Alimentari nelle Necessità; Fitness nei Desideri
+// (correzione Samuele 21/12, v0.28.4: Fitness non va piu' in Necessità).
 const ltRF = monthLabelTotals([
   { date: '2026-03-05', amount: -50, category: 'Regali' },
   { date: '2026-03-06', amount: -30, category: 'Fitness' },
   { date: '2026-03-07', amount: -45, category: 'Alimentari e supermercati' },
 ], '2026-03');
-assert.deepEqual(ltRF.labels, { necessita: 125, desideri: 0 });
+assert.deepEqual(ltRF.labels, { necessita: 95, desideri: 30 });
 console.log('ok catalogo-categorie-0281');
 
 // v0.16: apprendimento — la regola vale per i movimenti futuri (categorize)

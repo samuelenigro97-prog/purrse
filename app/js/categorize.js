@@ -147,7 +147,7 @@ export const CATEGORY_LABELS = {
   'Alimentari e supermercati': 'necessita',
   'Trasporti': 'necessita',
   'Salute e benessere': 'necessita',
-  'Fitness': 'necessita',
+  'Fitness': 'desideri',
   'Contanti e servizi bancari': 'necessita',
   'Educazione e formazione': 'necessita',
   'Regali': 'necessita',
