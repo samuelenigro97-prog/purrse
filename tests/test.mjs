@@ -240,7 +240,7 @@ console.log('ok label-migration');
 // nelle Necessità). «Fitness» non esisteva in nessuna mappa: creata
 // ex novo (etichetta prima 'necessita' come Salute e benessere, poi
 // corretta da Samuele 21/12 -> 'desideri', fix v0.28.4), icona
-// dumbbell disegnata nel set interno, riquadro arancione.
+// bicicletta disegnata nel set interno, riquadro arancione.
 import { CATEGORIES, migrateCategoryName } from '../app/js/categorize.js';
 assert.ok(CATEGORIES['Regali']);
 assert.equal(CATEGORIES['Regali'].icon, 'gift');
@@ -250,7 +250,7 @@ assert.equal(CATEGORIES['Shopping'].icon, 'bag');
 assert.equal(labelForCategory('Shopping'), 'desideri');
 assert.equal(labelForCategory('Regali'), 'necessita');
 assert.ok(CATEGORIES['Fitness']);
-assert.equal(CATEGORIES['Fitness'].icon, 'dumbbell');
+assert.equal(CATEGORIES['Fitness'].icon, 'bike'); // v0.28.7: bicicletta Bilance, non piu' il manubrio
 assert.equal(CATEGORIES['Fitness'].sub, 'Palestra, sport, attrezzatura');
 assert.equal(labelForCategory('Fitness'), 'desideri'); // correzione Samuele 21/12: Fitness e' Desideri
 assert.equal(labelForCategory('Salute e benessere'), 'necessita'); // Salute resta Necessita': si sposta solo Fitness
@@ -913,7 +913,7 @@ assert.ok(appSrc0281.includes('${numUp(drawn)}€ scalati · ${pctDrawn}%'));
 assert.ok(appSrc0281.includes('spendBarTone(drawnPct)'));
 assert.ok(appSrc0281.includes("kind === 'save' ? ' saveblock' : ''"));
 const iconsSrc0281 = readFileSync(new URL('../app/js/icons.js', import.meta.url), 'utf8');
-assert.ok(iconsSrc0281.includes('dumbbell:'));
+assert.ok(iconsSrc0281.includes('bike:')); // v0.28.7: il glifo Fitness e' la bicicletta Bilance
 console.log('ok nd-unificata-0281');
 
 // v0.28.1: FORECAST — i «rimborsi» nella spesa variabile hanno il
@@ -1115,3 +1115,34 @@ assert.equal(cs[10], 50); // 20 dic
 assert.equal(cs[26], 80); // 5 gen, dopo la spesa di dicembre
 assert.equal(cs[30], 80); // fine ciclo: niente ciclo precedente ne altre categorie
 console.log('ok chart-cycle-0286');
+
+// v0.28.7: revisione icone categoria contro gli screenshot Bilance
+// originali (Samuele 21/12 01:22). Fitness = bicicletta Bilance (non
+// piu' il manubrio della 0.28.3); glifi nuovi nel set interno e
+// colori riquadro allineati agli originali dove visibili.
+const iconsSrc0287 = readFileSync(new URL('../app/js/icons.js', import.meta.url), 'utf8');
+for (const k of ['bike', 'forkcup', 'bulb', 'figure', 'cheer', 'bankb', 'cartb', 'candles', 'buscar']) assert.ok(iconsSrc0287.includes(k + ':'), 'glifo Bilance mancante: ' + k);
+assert.equal(iconsSrc0287.includes('dumbbell:'), false);
+const EXPECTED0287 = {
+  'Stipendio': ['briefcase', '#e8890c'],
+  'Altre entrate': ['candles', '#9c3ec4'],
+  'Alimentari e supermercati': ['cartb', '#57b52e'],
+  'Ristoranti e bar': ['forkcup', '#3fa34d'],
+  'Shopping': ['bag', '#8ec9ee'],
+  'Regali': ['gift', '#d291bc'],
+  'Tempo libero': ['cheer', '#1aa6e4'],
+  'Casa': ['home', '#8fae12'],
+  'Bollette e utenze': ['bulb', '#9db31a'],
+  'Trasporti': ['buscar', '#7183c6'],
+  'Salute e benessere': ['figure', '#f5821f'],
+  'Fitness': ['bike', '#f07f13'],
+  'Viaggi': ['plane', '#4fb0c6'],
+  'Educazione e formazione': ['school', '#f2705c'],
+  'Contanti e servizi bancari': ['bankb', '#2690d1'],
+  'Altro': ['dots', '#b0b7c3'],
+};
+for (const [c, pair] of Object.entries(EXPECTED0287)) {
+  assert.equal(CATEGORIES[c].icon, pair[0], 'icona ' + c);
+  assert.equal(CATEGORIES[c].color, pair[1], 'colore ' + c);
+}
+console.log('ok icone-bilance-0287');
