@@ -14,7 +14,7 @@ import {
   learnRule, applyLearnedRules, applyRecurringDetection,
   subscriptions, forecastMonthEnd, categoryAverages,
   CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare, cumulativeCycleSeries,
-  smartAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
+  smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
   makeTransferPair, removeTxWithPeer, transferPeerOf,
   goalProgress, applyGoalContribution, normalizeRecurrent,
 } from './logic.js';
@@ -40,6 +40,7 @@ const store = {
   get budgets() { return normBudgets(load('budgets', '{}')); }, set budgets(v) { localStorage.setItem('budgets', JSON.stringify(v)); },
   get budgetPlans() { return load('budgetPlans', '[]'); }, set budgetPlans(v) { localStorage.setItem('budgetPlans', JSON.stringify(v)); },
   get savedFilters() { return load('savedFilters', '[]'); }, set savedFilters(v) { localStorage.setItem('savedFilters', JSON.stringify(v)); },
+  get dismissedAlerts() { return load('dismissedAlerts', '[]'); }, set dismissedAlerts(v) { localStorage.setItem('dismissedAlerts', JSON.stringify(v)); },
   get recurrents() { return load('recurrents', '[]'); }, set recurrents(v) { localStorage.setItem('recurrents', JSON.stringify(v)); },
   get goals() { return load('goals', '[]'); }, set goals(v) { localStorage.setItem('goals', JSON.stringify(v)); },
   get customCats() { return load('customCats', '{}'); }, set customCats(v) { localStorage.setItem('customCats', JSON.stringify(v)); },
@@ -405,12 +406,13 @@ const forecastCard = () => {
 // sezione non appare. Gli avvisi budget restano in Pianificazione.
 const alertsCard = () => {
   const today = new Date().toISOString().slice(0, 10);
-  const alerts = smartAlerts(scopedTx(), store.recurrents, store.budgetPlans, today, labelOverrides(), startDay());
+  const alerts = dismissAlerts(smartAlerts(scopedTx(), store.recurrents, store.budgetPlans, today, labelOverrides(), startDay()), store.dismissedAlerts);
   if (!alerts.length) return '';
   const line = a => {
-    if (a.type === 'renewal') return `<p class="hint" style="margin:2px 0">\u{1F514} <b>${esc(a.name)}</b>: rinnovo il ${esc(a.date)} · ${eur(a.amount)}</p>`;
-    if (a.type === 'large') return `<p class="hint" style="margin:2px 0">\u26A0\uFE0F <b>${esc(a.name)}</b>: movimento grande ${eur(a.amount)} · ${esc(a.date)}</p>`;
-    return `<p class="hint" style="margin:2px 0">\u26A0\uFE0F <b>${esc(a.name)}</b>: spesa insolita ${eur(a.amount)} (${esc(a.category)}) · ${esc(a.date)}</p>`;
+    const x = `<button type="button" class="alertx" data-dismissalert="${esc(alertKey(a))}" aria-label="Chiudi avviso">✕</button>`;
+    if (a.type === 'renewal') return `<p class="hint alertline" style="margin:2px 0"><span>\u{1F514} <b>${esc(a.name)}</b>: rinnovo il ${esc(a.date)} · ${eur(a.amount)}</span>${x}</p>`;
+    if (a.type === 'large') return `<p class="hint alertline" style="margin:2px 0"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: movimento grande ${eur(a.amount)} · ${esc(a.date)}</span>${x}</p>`;
+    return `<p class="hint alertline" style="margin:2px 0"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: spesa insolita ${eur(a.amount)} (${esc(a.category)}) · ${esc(a.date)}</span>${x}</p>`;
   };
   return `<div class="card"><h3 style="font-weight:500;margin-bottom:6px">Avvisi</h3>${alerts.map(line).join('')}</div>`;
 };
@@ -1558,6 +1560,7 @@ document.addEventListener('click', e => {
     render();
   }
   else if (d.delfilter) { store.savedFilters = (Array.isArray(store.savedFilters) ? store.savedFilters : []).filter(x => x.id !== d.delfilter); render(); }
+  else if (d.dismissalert) { const cur = Array.isArray(store.dismissedAlerts) ? store.dismissedAlerts : []; if (!cur.includes(d.dismissalert)) store.dismissedAlerts = [...cur, d.dismissalert]; render(); }
   else if (d.tx) {
     const tx = store.tx, t = tx.find(x => x.id === d.tx);
     if (t && t.seen === false) { t.seen = true; store.tx = tx; }
