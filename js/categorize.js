@@ -2,22 +2,26 @@
 // cerchio colorato con glifo semplice. Il glifo diventa blu notte
 // automatico sui fondi chiari (vedi icons.js).
 // colore, icona (vedi icons.js), gruppo per la sezione "Ricorrenti", sottotitolo mostrato sotto il movimento
+// v0.28.7: revisione completa delle icone contro gli screenshot
+// dell'app originale Bilance (Samuele 21/12 01:22): dove l'originale
+// e' visibile, glifo e colore del riquadro sono i suoi (Fitness =
+// bicicletta Bilance, non il manubrio della v0.28.3).
 export const CATEGORIES = {
-  'Stipendio':                { color: '#2e86c8', icon: 'briefcase', group: 'Entrate', sub: 'Stipendio e redditi' },
-  'Altre entrate':            { color: '#7fc8bc', icon: 'trend', group: 'Entrate', sub: 'Interessi, cashback, bonus' },
-  'Alimentari e supermercati': { color: '#7fb069', icon: 'cart', group: 'Altro', sub: 'Supermercato e alimentari' },
-  'Ristoranti e bar':         { color: '#e76f51', icon: 'food', group: 'Altro', sub: 'Mangiare fuori, delivery' },
+  'Stipendio':                { color: '#e8890c', icon: 'briefcase', group: 'Entrate', sub: 'Stipendio e redditi' },
+  'Altre entrate':            { color: '#9c3ec4', icon: 'candles', group: 'Entrate', sub: 'Interessi, cashback, bonus' },
+  'Alimentari e supermercati': { color: '#57b52e', icon: 'cartb', group: 'Altro', sub: 'Supermercato e alimentari' },
+  'Ristoranti e bar':         { color: '#3fa34d', icon: 'forkcup', group: 'Altro', sub: 'Mangiare fuori, delivery' },
   'Shopping':                 { color: '#8ec9ee', icon: 'bag', group: 'Altro', sub: 'Acquisti, abbigliamento' },
   'Regali':                   { color: '#d291bc', icon: 'gift', group: 'Altro', sub: 'Regali e doni' },
-  'Tempo libero':             { color: '#f5b078', icon: 'sun', group: 'Tempo libero', sub: 'Svago, cultura, abbonamenti' },
-  'Casa':                     { color: '#f2994a', icon: 'home', group: 'Bollette e utenze', sub: 'Affitto, mutuo, casa' },
-  'Bollette e utenze':        { color: '#b39ddb', icon: 'bolt', group: 'Bollette e utenze', sub: 'Luce, gas, telefono' },
-  'Trasporti':                { color: '#f6d34a', icon: 'car', group: 'Trasporti', sub: 'Carburante, mezzi' },
-  'Salute e benessere':       { color: '#f19fb8', icon: 'health', group: 'Altro', sub: 'Farmacia, salute, cura di sé' },
-  'Fitness':                  { color: '#f07f13', icon: 'dumbbell', group: 'Altro', sub: 'Palestra, sport, attrezzatura' },
+  'Tempo libero':             { color: '#1aa6e4', icon: 'cheer', group: 'Tempo libero', sub: 'Svago, cultura, abbonamenti' },
+  'Casa':                     { color: '#8fae12', icon: 'home', group: 'Bollette e utenze', sub: 'Affitto, mutuo, casa' },
+  'Bollette e utenze':        { color: '#9db31a', icon: 'bulb', group: 'Bollette e utenze', sub: 'Luce, gas, telefono' },
+  'Trasporti':                { color: '#7183c6', icon: 'buscar', group: 'Trasporti', sub: 'Carburante, mezzi' },
+  'Salute e benessere':       { color: '#f5821f', icon: 'figure', group: 'Altro', sub: 'Farmacia, salute, cura di sé' },
+  'Fitness':                  { color: '#f07f13', icon: 'bike', group: 'Altro', sub: 'Palestra, sport, attrezzatura' },
   'Viaggi':                   { color: '#4fb0c6', icon: 'plane', group: 'Altro', sub: 'Voli, hotel, vacanze' },
   'Educazione e formazione':  { color: '#f2705c', icon: 'school', group: 'Altro', sub: 'Scuola, università, corsi' },
-  'Contanti e servizi bancari': { color: '#92d68b', icon: 'bank', group: 'Altro', sub: 'Prelievi, bonifici, banca' },
+  'Contanti e servizi bancari': { color: '#2690d1', icon: 'bankb', group: 'Altro', sub: 'Prelievi, bonifici, banca' },
   'Altro':                    { color: '#b0b7c3', icon: 'dots', group: 'Altro', sub: 'Non categorizzato' },
 };
 
