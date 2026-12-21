@@ -309,9 +309,11 @@ const topChips = () => {
   const accName = S.accountId ? (accById(S.accountId)?.name || 'Conto') : 'Tutti i conti';
   return `<div class="chips">
     <button class="chip" data-pickacc="1">${icon('wallet', 16)} ${esc(accName)}</button>
-    <button class="chip nav" data-m="-1" aria-label="Mese precedente">‹</button>
-    <button class="chip" data-pickmonth="1">${icon('plan', 16)} ${monthLabel(S.month)}</button>
-    <button class="chip nav" data-m="1" aria-label="Mese successivo">›</button>
+    <span class="mnav">
+      <button class="chip nav" data-m="-1" aria-label="Mese precedente">‹</button>
+      <button class="chip" data-pickmonth="1">${icon('plan', 16)} ${monthLabel(S.month)}</button>
+      <button class="chip nav" data-m="1" aria-label="Mese successivo">›</button>
+    </span>
   </div>`;
 };
 

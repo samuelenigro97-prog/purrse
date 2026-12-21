@@ -239,7 +239,7 @@ console.log('ok label-migration');
 // rimappa più in Altro e la sua etichetta resta 'necessita' (conta
 // nelle Necessità). «Fitness» non esisteva in nessuna mappa: creata
 // ex novo (etichetta prima 'necessita' come Salute e benessere, poi
-// corretta da Samuele 21/12 -> 'desideri', fix v0.28.4), icona
+// corretta da 21/12 -> 'desideri', fix v0.28.4), icona
 // bicicletta disegnata nel set interno, riquadro arancione.
 import { CATEGORIES, migrateCategoryName } from '../app/js/categorize.js';
 assert.ok(CATEGORIES['Regali']);
@@ -252,7 +252,7 @@ assert.equal(labelForCategory('Regali'), 'necessita');
 assert.ok(CATEGORIES['Fitness']);
 assert.equal(CATEGORIES['Fitness'].icon, 'bike'); // v0.28.7: bicicletta Bilance, non piu' il manubrio
 assert.equal(CATEGORIES['Fitness'].sub, 'Palestra, sport, attrezzatura');
-assert.equal(labelForCategory('Fitness'), 'desideri'); // correzione Samuele 21/12: Fitness e' Desideri
+assert.equal(labelForCategory('Fitness'), 'desideri'); // correzione 21/12: Fitness e' Desideri
 assert.equal(labelForCategory('Salute e benessere'), 'necessita'); // Salute resta Necessita': si sposta solo Fitness
 // Completezza: ogni categoria del picker ha icona, colore, gruppo e
 // sottotitolo; nessuna chiave della mappa di migrazione è una
@@ -264,7 +264,7 @@ for (const alias of Object.keys(CATEGORY_MIGRATION_V25)) {
   assert.equal(CATEGORIES[alias], undefined, 'alias nel picker: ' + alias);
 }
 // Flussi: Regali e Alimentari nelle Necessità; Fitness nei Desideri
-// (correzione Samuele 21/12, v0.28.4: Fitness non va piu' in Necessità).
+// (correzione 21/12, v0.28.4: Fitness non va piu' in Necessità).
 const ltRF = monthLabelTotals([
   { date: '2026-03-05', amount: -50, category: 'Regali' },
   { date: '2026-03-06', amount: -30, category: 'Fitness' },
@@ -1117,7 +1117,7 @@ assert.equal(cs[30], 80); // fine ciclo: niente ciclo precedente ne altre catego
 console.log('ok chart-cycle-0286');
 
 // v0.28.7: revisione icone categoria contro gli screenshot Bilance
-// originali (Samuele 21/12 01:22). Fitness = bicicletta Bilance (non
+// originali (21/12 01:22). Fitness = bicicletta Bilance (non
 // piu' il manubrio della 0.28.3); glifi nuovi nel set interno e
 // colori riquadro allineati agli originali dove visibili.
 const iconsSrc0287 = readFileSync(new URL('../app/js/icons.js', import.meta.url), 'utf8');

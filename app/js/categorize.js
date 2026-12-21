@@ -3,7 +3,7 @@
 // automatico sui fondi chiari (vedi icons.js).
 // colore, icona (vedi icons.js), gruppo per la sezione "Ricorrenti", sottotitolo mostrato sotto il movimento
 // v0.28.7: revisione completa delle icone contro gli screenshot
-// dell'app originale Bilance (Samuele 21/12 01:22): dove l'originale
+// dell'app originale Bilance (21/12 01:22): dove l'originale
 // e' visibile, glifo e colore del riquadro sono i suoi (Fitness =
 // bicicletta Bilance, non il manubrio della v0.28.3).
 export const CATEGORIES = {
