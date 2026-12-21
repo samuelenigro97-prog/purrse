@@ -21,7 +21,7 @@ export const CATEGORIES = {
   'Altro':                    { color: '#b0b7c3', icon: 'dots', group: 'Altro', sub: 'Non categorizzato' },
 };
 
-// Migrazione v0.25: vecchie categorie BuckMe -> categorie BBVA. Le
+// Migrazione v0.25: vecchie categorie -> categorie attuali. Le
 // categorie invariate (Stipendio, Casa, Trasporti, Shopping, Altro)
 // non compaiono: restano com'erano.
 // 'Regali' NON è rimappata: dalla v0.28.1 è di nuovo una categoria
@@ -42,6 +42,11 @@ export const CATEGORY_MIGRATION_V25 = {
 
 export const migrateCategoryName = name => CATEGORY_MIGRATION_V25[name] || name;
 
+// Keyword sportive (v0.28.5): erano nella regola Tempo libero, ora
+// hanno la loro categoria Fitness (etichetta Desideri). Solo le
+// keyword già esistenti, nessuna aggiunta.
+const FITNESS_RE = /palestra|gym|virgin active|mcfit|fitactive|piscina|padel|calcetto/;
+
 const RULES = [
   ['Stipendio', /stipendio|emolument|salary|payroll|busta paga|tredicesima|quattordicesima|nomina|nómina/],
   ['Altre entrate', /interessi|cashback|bonus|promozione commerciale|rimborso fiscale|dividendo|bonificación|promoción|comisiones|liquidación|liquidacion/],
@@ -57,7 +62,8 @@ const RULES = [
   ['Educazione e formazione', /universit|tasse universitarie|scuola|udemy|coursera|skillshare|masterclass|corso di formazione|formazione professionale/],
   ['Shopping', /gift\s*card|giftcard|buono\s+regalo/],
   ['Shopping', /amazon|amzn|klarna|whop|zalando|zara|h&m|bershka|pull&bear|stradivarius|ovs\b|primark|uniqlo|nike|adidas|decathlon|mediaworld|euronics|trony|expert\b|shein|temu|aliexpress|ebay|vinted|subito|apple store|feltrinelli|mondadori|paypal/],
-  ['Tempo libero', /cinema|uci\b|the space|teatro|ticketone|vivaticket|dice\b|steam|playstation|nintendo|xbox|palestra|gym|virgin active|mcfit|fitactive|piscina|padel|calcetto|museo|concert/],
+  ['Fitness', FITNESS_RE],
+  ['Tempo libero', /cinema|uci\b|the space|teatro|ticketone|vivaticket|dice\b|steam|playstation|nintendo|xbox|museo|concert/],
   ['Contanti e servizi bancari', /prelievo|bancomat|atm prel|cash|bonifico|sepa|giroconto|transferencia|bon\.|revolut|satispay|wise|n26|postepay|commissione|canone conto|imposta di bollo|spese conto/],
 ];
 
@@ -104,6 +110,11 @@ const SALARY_TEXT_RE = /stipendio|emolument|salary|payroll|busta paga|nomina|nó
 // accrediti stipendio dalle regole apprese.
 export const isSalaryText = t => (Number(t?.amount) || 0) > 0
   && SALARY_TEXT_RE.test(`${t?.name || ''} ${t?.description || ''}`.toLowerCase());
+
+// Movimento sportivo secondo le keyword Fitness qui sopra. Usato da
+// logic.js per spostare in Fitness i movimenti già salvati in Tempo
+// libero (solo non manuali, mai trasferimenti).
+export const isFitnessText = t => FITNESS_RE.test(`${t?.name || ''} ${t?.description || ''}`.toLowerCase());
 
 export function categorize(t, learned = {}, customRules = []) {
   const name = String(t?.name || '');
