@@ -311,3 +311,8 @@ button.ndnote{width:100%;background:none;border:0;text-align:left;cursor:pointer
 .savedf button{border:0;background:none;color:inherit;font:inherit;padding:4px 6px;min-height:30px}
 .savedf-apply{font-weight:500}
 .savedf-del{color:var(--m);font-size:16px;line-height:1}
+
+/* v0.28.10: righe avviso chiudibili — testo a sinistra, ✕ a destra */
+p.alertline{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+p.alertline>span{flex:1}
+.alertx{background:none;border:0;color:var(--m);font-size:13px;line-height:1.5;padding:0 2px;cursor:pointer;flex:none}

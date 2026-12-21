@@ -1146,3 +1146,39 @@ for (const [c, pair] of Object.entries(EXPECTED0287)) {
   assert.equal(CATEGORIES[c].color, pair[1], 'colore ' + c);
 }
 console.log('ok icone-bilance-0287');
+
+// v0.28.10: avvisi chiudibili — chiave stabile e chiusura persistente.
+// Scenario richiesto: avviso visibile → chiusura → rigenerazione dagli
+// stessi dati (reload/risincronizzazione) → l'avviso chiuso NON riappare,
+// gli altri sì; chiudendoli tutti, nessun avviso visibile.
+import { alertKey, dismissAlerts } from "../app/js/logic.js";
+const disTx = [
+  { id: "d0", date: "2026-09-10", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+  { id: "d1", date: "2026-10-10", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+  { id: "d2", date: "2026-11-10", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati" },
+  { id: "d3", date: "2026-12-10", amount: -80, name: "Conad maxi", description: "Conad maxi", category: "Alimentari e supermercati" },
+  { id: "d4", date: "2026-12-12", amount: -600, name: "TV nuova", description: "TV nuova", category: "Elettronica" },
+];
+const disAll = smartAlerts(disTx, [], [], "2026-12-15");
+assert.equal(disAll.length, 2); // unusual d3 + large d4
+const unKey = alertKey(disAll.find(a => a.type === "unusual"));
+const lgKey = alertKey(disAll.find(a => a.type === "large"));
+assert.equal(unKey, "unusual:d3"); // chiave = tipo + id movimento (stabile alla risync)
+assert.equal(lgKey, "large:d4");
+assert.notEqual(unKey, lgKey);
+// Chiuso l'insolito: rigenerando dagli stessi dati non riappare, il grande resta.
+const afterOne = dismissAlerts(smartAlerts(disTx, [], [], "2026-12-15"), [unKey]);
+assert.equal(afterOne.length, 1);
+assert.equal(afterOne[0].type, "large");
+// Chiusi entrambi: nessun avviso visibile.
+assert.deepEqual(dismissAlerts(smartAlerts(disTx, [], [], "2026-12-15"), [unKey, lgKey]), []);
+// Rinnovo: chiave legata a nome+data; il rinnovo del mese dopo e' un avviso nuovo.
+assert.equal(alertKey({ type: "renewal", name: "Netflix", nextDate: "2026-12-20" }), "renewal:Netflix|2026-12-20");
+assert.notEqual(
+  alertKey({ type: "renewal", name: "Netflix", nextDate: "2026-12-20" }),
+  alertKey({ type: "renewal", name: "Netflix", nextDate: "2027-01-20" })
+);
+// Nessuna chiusura: tutto visibile; argomento mancante tollerato.
+assert.equal(dismissAlerts(disAll, []).length, 2);
+assert.equal(dismissAlerts(disAll).length, 2);
+console.log("ok alerts-dismiss");

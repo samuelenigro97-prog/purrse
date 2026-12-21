@@ -1176,6 +1176,26 @@ export function smartAlerts(txs, recurrents = [], budgets = [], today, overrides
   return alerts;
 }
 
+// Chiave stabile di un avviso automatico (v0.28.10): usata per ricordare
+// gli avvisi chiusi dall'utente. Per 'large'/'unusual' lega tipo e id
+// del movimento; per 'renewal' lega nome e data del rinnovo, così il
+// rinnovo del mese successivo (nextDate diversa) torna visibile.
+export function alertKey(a) {
+  if (!a) return '';
+  if (a.type === 'renewal') return `renewal:${a.name || ''}|${a.nextDate || a.date || ''}`;
+  return `${a.type || ''}:${a.id ?? ''}`;
+}
+
+// Filtra gli avvisi rimuovendo quelli la cui alertKey è nell'elenco
+// delle chiavi chiuse (funzione pura).
+export function dismissAlerts(alerts, dismissedKeys) {
+  const dismissed = dismissedKeys instanceof Set
+    ? dismissedKeys
+    : new Set(Array.isArray(dismissedKeys) ? dismissedKeys : []);
+  if (!dismissed.size) return [...(alerts || [])];
+  return (alerts || []).filter(a => !dismissed.has(alertKey(a)));
+}
+
 // Categorizzazione in blocco (pura): applica la categoria SOLO ai movimenti
 // con id in ids, marcandoli catManual. Non crea regole di apprendimento e
 // non tocca nessun altro movimento (gli altri restano gli stessi oggetti).
