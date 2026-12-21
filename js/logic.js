@@ -737,6 +737,30 @@ export function savingsGoalSteps(txs, month, target, today, overrides = {}, star
   };
 }
 
+// Serie cumulata della spesa delle categorie date lungo il CICLO, in
+// ordine cronologico vero (v0.28.6): un punto per ogni giorno del ciclo,
+// dal primo all'ultimo. Prima il grafico dei budget in Pianificazione
+// indicizzava per giorno del mese solare e, con i cicli a cavallo di
+// due mesi, i giorni 1-9 del mese successivo finivano disegnati (e
+// sommati nella cumulata) PRIMA dei giorni 10-31 del mese di inizio.
+export function cumulativeCycleSeries(txs, categories, period, startDay = 1) {
+  const range = cycleRange(period, startDay);
+  const DAY = 86400000;
+  const cats = new Set(categories || []);
+  const byDay = {};
+  for (const t of txs || []) {
+    if (!t || isExcluded(t) || !cats.has(t.category)) continue;
+    if (periodOf(t.date, startDay) !== period) continue;
+    const d = String(t.date).slice(0, 10);
+    byDay[d] = (byDay[d] || 0) - (Number(t.amount) || 0);
+  }
+  const n = Math.round((parseDay(range.end) - parseDay(range.start)) / DAY) + 1;
+  const out = [];
+  let run = 0;
+  for (let i = 0; i < n; i++) { run += byDay[fmtDay(parseDay(range.start) + i * DAY)] || 0; out.push(run); }
+  return out;
+}
+
 // Colore della barra di un blocco SPESA in base al riempimento reale
 // (v0.27.1): verde sotto il 50% dell'obiettivo, giallo dal 50% all'84%,
 // rosso dall'85% in su, anche oltre il 100%.
