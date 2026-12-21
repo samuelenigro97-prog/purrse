@@ -1069,3 +1069,31 @@ assert.equal(numUp(353.73), '354');
 assert.equal(numUp(1768.66), '1.769');
 assert.equal(numUp(-0.4), '−1');
 console.log('ok numup-0282');
+
+// v0.28.5: le keyword sportive escono dalla regola Tempo libero e
+// hanno la loro regola Fitness (vince su Tempo libero). Solo le
+// keyword già esistenti: palestra, gym, virgin active, mcfit,
+// fitactive, piscina, padel, calcetto.
+for (const kw of ['Palestra', 'Gym', 'Virgin Active', 'McFit', 'FitActive', 'Piscina comunale', 'Padel club', 'Calcetto']) {
+  assert.equal(categorize({ name: kw, description: kw, amount: -30 }), 'Fitness', kw);
+}
+// Il resto dello svago resta Tempo libero.
+assert.equal(categorize({ name: 'Cinema', description: 'Cinema', amount: -9 }), 'Tempo libero');
+assert.equal(categorize({ name: 'Steam', description: 'Steam', amount: -20 }), 'Tempo libero');
+// Movimenti già salvati: chi stava in Tempo libero con keyword
+// sportiva passa a Fitness da solo (guardia in applyLearnedRules);
+// manuale e trasferimento intoccati, cinema resta Tempo libero.
+const fitOld = applyLearnedRules([
+  { id: 'f1', date: '2026-12-01', amount: -30, name: 'Palestra', description: 'Palestra', category: 'Tempo libero' },
+  { id: 'f2', date: '2026-12-01', amount: -30, name: 'McFit', description: 'McFit', category: 'Tempo libero', catManual: true },
+  { id: 'f3', date: '2026-12-01', amount: -30, name: 'Gym', description: 'Gym', category: 'Tempo libero', type: 'transfer' },
+  { id: 'f4', date: '2026-12-01', amount: -9, name: 'Cinema', description: 'Cinema', category: 'Tempo libero' },
+  { id: 'f5', date: '2026-12-01', amount: -30, name: 'Piscina', description: 'Piscina', category: 'Shopping' },
+], {});
+assert.equal(fitOld.tx[0].category, 'Fitness');
+assert.equal(fitOld.tx[1].category, 'Tempo libero'); // catManual vince sempre
+assert.equal(fitOld.tx[2].category, 'Tempo libero'); // trasferimento intoccato
+assert.equal(fitOld.tx[3].category, 'Tempo libero');
+assert.equal(fitOld.tx[4].category, 'Shopping'); // solo Tempo libero viene spostato
+assert.equal(fitOld.changed, 1);
+console.log('ok fitness-rules-0285');

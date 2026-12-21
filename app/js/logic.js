@@ -2,7 +2,7 @@
 // divisione movimenti, stato budget, andamenti e confronti tra mesi, export.
 // Usata da app.js e coperta da tests/test.mjs.
 
-import { labelForCategory, merchantKey, isSalaryText } from './categorize.js';
+import { labelForCategory, merchantKey, isSalaryText, isFitnessText } from './categorize.js';
 
 export const isTransfer = t => t && t.type === 'transfer';
 
@@ -851,6 +851,15 @@ export function applyLearnedRules(txs, learned) {
     if (isSalaryText(t) || isEmployerCredit(t)) {
       if (t.category !== 'Stipendio') { changed++; return { ...t, category: 'Stipendio' }; }
       return t;
+    }
+    // FITNESS (v0.28.5): i movimenti sportivi già salvati in Tempo
+    // libero (dove finivano prima che Fitness esistesse) passano a
+    // Fitness da soli, a ogni caricamento. Stessa guardia dello
+    // stipendio qui sopra: catManual e trasferimenti sono già usciti
+    // alla prima riga; qui si tocca SOLO chi sta in Tempo libero, così
+    // una categoria diversa già assegnata non viene mai scavalcata.
+    if (t.category === 'Tempo libero' && isFitnessText(t)) {
+      changed++; return { ...t, category: 'Fitness' };
     }
     const k = merchantKey(t);
     const target = k ? rules[k] : '';
