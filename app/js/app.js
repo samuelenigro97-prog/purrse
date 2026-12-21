@@ -13,7 +13,7 @@ import {
   budgetSpent, recurringStatus, mascotMood,
   learnRule, applyLearnedRules, applyRecurringDetection,
   subscriptions, forecastMonthEnd, categoryAverages,
-  CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare,
+  CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare, cumulativeCycleSeries,
   smartAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
   makeTransferPair, removeTxWithPeer, transferPeerOf,
   goalProgress, applyGoalContribution, normalizeRecurrent,
@@ -674,10 +674,8 @@ function plan() {
   const totalB = plans.reduce((s, b) => s + (Number(b.limit) || 0), 0), totalS = plans.reduce((s, b) => s + spentOf(b), 0), pctB = totalB ? Math.min(100, Math.round(totalS / totalB * 100)) : 0;
   const R = 44, C = 2 * Math.PI * R;
   const budCats = new Set(plans.flatMap(b => b.categorie || []));
-  const days = new Date(+S.month.slice(0, 4), +S.month.slice(5), 0).getDate(), cum = Array(days + 1).fill(0);
-  scopedTx().filter(t => !isExcluded(t) && periodOf(t.date, startDay()) === S.month && budCats.has(t.category)).forEach(t => cum[+t.date.slice(8)] -= t.amount);
-  for (let i = 1; i <= days; i++) cum[i] += cum[i - 1];
-  const mx = Math.max(totalB, ...cum, 1), pts = cum.slice(1).map((v, i) => `${i / (days - 1) * 300},${100 - v / mx * 90}`).join(' ');
+  const cum = cumulativeCycleSeries(scopedTx(), [...budCats], S.month, startDay());
+  const mx = Math.max(totalB, ...cum, 1), pts = cum.map((v, i) => `${cum.length > 1 ? i / (cum.length - 1) * 300 : 0},${100 - v / mx * 90}`).join(' ');
   const alerts = plans.map(b => ({ b, s: spentOf(b), st: budgetStatus(spentOf(b), b.limit, b.alert || 80) })).filter(x => x.st.level !== 'ok');
   const alertBox = alerts.length ? `<div class="card alertbox">${alerts.map(x => `<p class="hint" style="margin:2px 0"><b class="over">Budget ${esc(x.b.nome)}:</b> ${x.st.level === 'over' ? `superato di ${eur(-x.st.left)}` : `hai usato il ${Math.round(x.st.pct)}% (soglia di avviso ${x.b.alert || 80}%)`} · ${num(x.s)}€ spesi su ${num(x.b.limit, 0)}€.</p>`).join('')}</div>` : '';
   const budgets = plans.length ? `<div class="card"><div class="bhero"><div><b>${num(totalS)}€</b><small>spesi</small></div>

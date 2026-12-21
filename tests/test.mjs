@@ -1097,3 +1097,21 @@ assert.equal(fitOld.tx[3].category, 'Tempo libero');
 assert.equal(fitOld.tx[4].category, 'Shopping'); // solo Tempo libero viene spostato
 assert.equal(fitOld.changed, 1);
 console.log('ok fitness-rules-0285');
+
+// v0.28.6: serie cumulata budget lungo il ciclo, in ordine cronologico
+// vero: i giorni del mese successivo vengono dopo quelli del mese di
+// inizio ciclo, non prima.
+import { cumulativeCycleSeries } from '../app/js/logic.js';
+const chartTx = [
+  { date: '2026-12-20', amount: -50, category: 'Shopping' },
+  { date: '2027-01-05', amount: -30, category: 'Shopping' },
+  { date: '2026-11-20', amount: -999, category: 'Shopping' },
+  { date: '2026-12-15', amount: -77, category: 'Viaggi' },
+];
+const cs = cumulativeCycleSeries(chartTx, ['Shopping'], '2026-12', 10);
+assert.equal(cs.length, 31); // ciclo 10 dic -> 9 gen
+assert.equal(cs[4], 0); // 14 dic: la spesa del 5 gen non compare ancora
+assert.equal(cs[10], 50); // 20 dic
+assert.equal(cs[26], 80); // 5 gen, dopo la spesa di dicembre
+assert.equal(cs[30], 80); // fine ciclo: niente ciclo precedente ne altre categorie
+console.log('ok chart-cycle-0286');
