@@ -743,7 +743,7 @@ function bankCard() {
   else if (bk.state === 'unauth') statusLine = 'Token backend mancante o non valido';
   else if (bk.state === 'ok') statusLine = bk.linked ? `Conto collegato: ${bk.bank || 'Banca'}` : 'Nessun conto collegato';
 
-  const lastSync = fmtSyncTime(store.lastBankSync || bk.lastFetch);
+  const lastSync = fmtSyncTime(bk.lastFetch || store.lastBankSync);
   const countRow = bk.state === 'ok' && bk.txCount !== null
     ? `<div class="kvrow"><span class="kl">Movimenti banca</span><span class="kv"><span>${bk.txCount}</span></span></div>`
     : '';
@@ -1215,11 +1215,14 @@ async function resolveBankToken() {
   return '';
 }
 
-async function bankFetch(path) {
+const BANK_STATUS_TIMEOUT_MS = 15000;
+const BANK_TX_TIMEOUT_MS = 180000;
+
+async function bankFetch(path, timeoutMs = BANK_STATUS_TIMEOUT_MS) {
   const tok = await resolveBankToken();
   const headers = tok ? { 'X-Bank-Token': tok } : {};
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     return await fetch(`${bankBase()}${path}`, { headers, cache: 'no-store', signal: ctrl.signal });
   } finally {
@@ -1231,7 +1234,7 @@ async function fetchBankStatus() {
   if (S.bank.state === 'loading') return;
   S.bank.state = 'loading';
   try {
-    const res = await bankFetch('/status');
+    const res = await bankFetch('/status', BANK_STATUS_TIMEOUT_MS);
     if (res.status === 401) {
       S.bank.state = 'unauth';
     } else if (!res.ok) {
@@ -1255,12 +1258,101 @@ async function fetchBankStatus() {
   if (S.tab === 'account' && !curScreen()) render();
 }
 
+function applyBankTransactions(data, { wipeLocalFirst = false, silent = false } = {}) {
+  // Assicura l'esistenza del conto collegato (in migrazione rimuove il placeholder vuoto 'Conto principale')
+  const baseAccounts = wipeLocalFirst
+    ? store.accounts.filter(a => !(a.id === 'default' && a.name === 'Conto principale' && !(Number(a.initialBalance) || 0)))
+    : store.accounts;
+  const ens = ensureBankAccount(baseAccounts, S.bank.bank);
+  if (ens.changed || baseAccounts.length !== store.accounts.length) store.accounts = ens.accounts;
+  const bankAcc = ens.account;
+  if (wipeLocalFirst && S.accountId === 'default') S.accountId = '';
+
+  const baseTx = wipeLocalFirst ? [] : store.tx;
+  const merged = mergeBankTransactions(baseTx, data.transactions, {
+    accountId: bankAcc.id,
+    currency: bankAcc.currency || 'EUR',
+    idGen: () => crypto.randomUUID(),
+    categorizeFn: m => categorize(m, store.learned, store.rules),
+  });
+
+  { const lr = applyLearnedRules(merged.tx, store.learned); store.tx = applyRecurringDetection(lr.tx).tx; }
+  store.bankMigrated = true;
+  const syncedAt = data.fetched_at || (data.in_progress ? store.lastBankSync : new Date().toISOString());
+  if (syncedAt) store.lastBankSync = syncedAt;
+  S.bank.state = 'ok';
+  S.bank.linked = true;
+  S.bank.lastFetch = data.fetched_at || S.bank.lastFetch || store.lastBankSync;
+  S.bank.txCount = data.transactions.length;
+
+  if (merged.added.length || wipeLocalFirst) S.month = latestPeriod();
+  if (!silent) {
+    if (data.in_progress) {
+      S.bank.msg = merged.added.length
+        ? `Sincronizzazione già in corso sul server: caricati ${merged.added.length} movimenti dalla cache.`
+        : 'Sincronizzazione con la banca già in corso sul server: dati in cache già aggiornati.';
+    } else {
+      S.bank.msg = wipeLocalFirst
+        ? `Migrazione completata: ${merged.added.length} movimenti sincronizzati dal conto collegato.`
+        : merged.added.length
+          ? `${merged.added.length} nuovi movimenti sincronizzati.`
+          : 'Conto già aggiornato, nessun nuovo movimento.';
+    }
+  }
+}
+
+async function recoverForcedBankSync(prevLastFetch, { wipeLocalFirst = false, silent = false } = {}) {
+  try {
+    const stRes = await bankFetch('/status', BANK_STATUS_TIMEOUT_MS);
+    if (stRes.status === 401) {
+      S.bank.state = 'unauth';
+      if (!silent) S.bank.msg = 'Token backend mancante o non valido.';
+      return;
+    }
+    const stData = await stRes.json().catch(() => null);
+    if (!stRes.ok || !stData || !stData.ok) {
+      S.bank.state = 'unreachable';
+      if (!silent) S.bank.msg = 'Server non raggiungibile';
+      return;
+    }
+    S.bank.state = 'ok';
+    S.bank.linked = Boolean(stData.linked);
+    S.bank.bank = stData.bank || S.bank.bank || 'Banca';
+    S.bank.linkedAt = stData.linked_at || S.bank.linkedAt || '';
+    S.bank.txCount = typeof stData.tx_count === 'number' ? stData.tx_count : S.bank.txCount;
+    const newLastFetch = stData.last_fetch || '';
+    if (newLastFetch) S.bank.lastFetch = newLastFetch;
+
+    if (newLastFetch && newLastFetch !== prevLastFetch) {
+      const cacheRes = await bankFetch('/transactions', BANK_TX_TIMEOUT_MS);
+      if (cacheRes.status === 401) {
+        S.bank.state = 'unauth';
+        if (!silent) S.bank.msg = 'Token backend mancante o non valido.';
+        return;
+      }
+      const cacheData = await cacheRes.json().catch(() => null);
+      if (cacheRes.ok && cacheData && cacheData.ok && Array.isArray(cacheData.transactions)) {
+        applyBankTransactions(cacheData, { wipeLocalFirst, silent });
+        return;
+      }
+      if (!silent) S.bank.msg = cacheData?.error || 'Sincronizzazione completata sul server: riprova per leggere i nuovi movimenti.';
+      return;
+    }
+
+    if (!silent) S.bank.msg = 'Sincronizzazione ancora in corso sul server. Riprova tra qualche minuto.';
+  } catch {
+    S.bank.state = 'unreachable';
+    if (!silent) S.bank.msg = 'Server non raggiungibile';
+  }
+}
+
 async function syncBank({ force = false, silent = false, wipeLocalFirst = false } = {}) {
   if (S.bank.syncing) return;
   S.bank.syncing = true;
+  const prevLastFetch = S.bank.lastFetch || store.lastBankSync || '';
   if (!silent) { S.bank.msg = ''; render(); }
   try {
-    const res = await bankFetch(`/transactions${force ? '?force=1' : ''}`);
+    const res = await bankFetch(`/transactions${force ? '?force=1' : ''}`, BANK_TX_TIMEOUT_MS);
     if (res.status === 401) {
       S.bank.state = 'unauth';
       if (!silent) S.bank.msg = 'Token backend mancante o non valido.';
@@ -1268,48 +1360,23 @@ async function syncBank({ force = false, silent = false, wipeLocalFirst = false 
     }
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok || !Array.isArray(data.transactions)) {
+      if (force && !res.ok && !data?.error) {
+        await recoverForcedBankSync(prevLastFetch, { wipeLocalFirst, silent });
+        return;
+      }
       if (!silent) S.bank.msg = data?.error || 'Server non raggiungibile';
       if (!res.ok && !data?.error) S.bank.state = 'unreachable';
       return;
     }
 
-    // Assicura l'esistenza del conto collegato (in migrazione rimuove il placeholder vuoto 'Conto principale')
-    const baseAccounts = wipeLocalFirst
-      ? store.accounts.filter(a => !(a.id === 'default' && a.name === 'Conto principale' && !(Number(a.initialBalance) || 0)))
-      : store.accounts;
-    const ens = ensureBankAccount(baseAccounts, S.bank.bank);
-    if (ens.changed || baseAccounts.length !== store.accounts.length) store.accounts = ens.accounts;
-    const bankAcc = ens.account;
-    if (wipeLocalFirst && S.accountId === 'default') S.accountId = '';
-
-    const baseTx = wipeLocalFirst ? [] : store.tx;
-    const merged = mergeBankTransactions(baseTx, data.transactions, {
-      accountId: bankAcc.id,
-      currency: bankAcc.currency || 'EUR',
-      idGen: () => crypto.randomUUID(),
-      categorizeFn: m => categorize(m, store.learned, store.rules),
-    });
-
-    { const lr = applyLearnedRules(merged.tx, store.learned); store.tx = applyRecurringDetection(lr.tx).tx; }
-    store.bankMigrated = true;
-    store.lastBankSync = new Date().toISOString();
-    S.bank.state = 'ok';
-    S.bank.linked = true;
-    S.bank.lastFetch = data.fetched_at || store.lastBankSync;
-    S.bank.txCount = data.transactions.length;
-
-    if (merged.added.length || wipeLocalFirst) S.month = latestPeriod();
-    if (!silent) {
-      S.bank.msg = wipeLocalFirst
-        ? `Migrazione completata: ${merged.added.length} movimenti sincronizzati dal conto collegato.`
-        : merged.added.length
-          ? `${merged.added.length} nuovi movimenti sincronizzati.`
-          : 'Conto già aggiornato, nessun nuovo movimento.';
-    }
-
+    applyBankTransactions(data, { wipeLocalFirst, silent });
   } catch {
-    S.bank.state = 'unreachable';
-    if (!silent) S.bank.msg = 'Server non raggiungibile';
+    if (force) {
+      await recoverForcedBankSync(prevLastFetch, { wipeLocalFirst, silent });
+    } else {
+      S.bank.state = 'unreachable';
+      if (!silent) S.bank.msg = 'Server non raggiungibile';
+    }
   } finally {
     S.bank.syncing = false;
     if (!silent || S.tab === 'account' || S.tab === 'dash') render();

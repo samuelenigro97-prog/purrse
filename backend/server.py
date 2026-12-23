@@ -37,6 +37,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -52,6 +53,7 @@ API_BASE = "https://api.enablebanking.com"
 HOST = "127.0.0.1"
 PORT = 8790
 CACHE_TTL_SECS = 6 * 3600
+_FETCH_LOCK = threading.Lock()
 
 NOT_CONFIGURED_MSG = (
     "Backend non configurato: mancano Application ID e chiave privata "
@@ -460,41 +462,56 @@ class Handler(BaseHTTPRequestHandler):
                          "completa il consenso in banca",
             })
             return
-        out = []
-        for uid in accounts:
-            base = "/accounts/%s/transactions" % urllib.parse.quote(
-                uid, safe=""
-            )
-            continuation = None
-            for _ in range(10):  # segue la paginazione, tetto prudente
-                path = base
-                if continuation:
-                    path += "?continuation_key=" + urllib.parse.quote(
-                        continuation, safe=""
-                    )
-                status, resp = api_call(cfg, "GET", path)
-                if status != 200 or not isinstance(resp, dict):
-                    self.send_json({
-                        "ok": False,
-                        "error": "Errore Enable Banking nella lettura "
-                                 "dei movimenti",
-                        "status": status,
-                        "detail": resp,
-                    }, status=502)
-                    return
-                for tx in resp.get("transactions") or []:
-                    out.append(normalize_transaction(tx))
-                continuation = resp.get("continuation_key")
-                if not continuation:
-                    break
-        out.sort(key=lambda t: t["date"])
-        saved = save_cache(out)
-        self.send_json({
-            "ok": True,
-            "cached": False,
-            "fetched_at": saved["fetched_at"],
-            "transactions": out,
-        })
+        if not _FETCH_LOCK.acquire(blocking=False):
+            # Un fetch verso Enable Banking e' gia' in corso: rispondi subito
+            # con la cache corrente senza avviarne un secondo.
+            cache = load_cache()
+            self.send_json({
+                "ok": True,
+                "cached": True,
+                "in_progress": True,
+                "fetched_at": cache.get("fetched_at"),
+                "transactions": cache.get("transactions") or [],
+            })
+            return
+        try:
+            out = []
+            for uid in accounts:
+                base = "/accounts/%s/transactions" % urllib.parse.quote(
+                    uid, safe=""
+                )
+                continuation = None
+                for _ in range(10):  # segue la paginazione, tetto prudente
+                    path = base
+                    if continuation:
+                        path += "?continuation_key=" + urllib.parse.quote(
+                            continuation, safe=""
+                        )
+                    status, resp = api_call(cfg, "GET", path)
+                    if status != 200 or not isinstance(resp, dict):
+                        self.send_json({
+                            "ok": False,
+                            "error": "Errore Enable Banking nella lettura "
+                                     "dei movimenti",
+                            "status": status,
+                            "detail": resp,
+                        }, status=502)
+                        return
+                    for tx in resp.get("transactions") or []:
+                        out.append(normalize_transaction(tx))
+                    continuation = resp.get("continuation_key")
+                    if not continuation:
+                        break
+            out.sort(key=lambda t: t["date"])
+            saved = save_cache(out)
+            self.send_json({
+                "ok": True,
+                "cached": False,
+                "fetched_at": saved["fetched_at"],
+                "transactions": out,
+            })
+        finally:
+            _FETCH_LOCK.release()
 
 
 def main():

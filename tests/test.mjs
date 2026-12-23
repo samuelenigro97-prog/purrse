@@ -1182,3 +1182,20 @@ assert.notEqual(
 assert.equal(dismissAlerts(disAll, []).length, 2);
 assert.equal(dismissAlerts(disAll).length, 2);
 console.log("ok alerts-dismiss");
+
+// v0.28.16: bankFetch timeout differenziato (15s /status, >=180s /transactions)
+// e recupero automatico da timeout su sync forzato via /status + /transactions cache.
+const appSrc02816 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+assert.ok(appSrc02816.includes('const BANK_STATUS_TIMEOUT_MS = 15000;'));
+assert.ok(appSrc02816.includes('const BANK_TX_TIMEOUT_MS = 180000;'));
+assert.ok(appSrc02816.includes('async function bankFetch(path, timeoutMs = BANK_STATUS_TIMEOUT_MS)'));
+assert.ok(appSrc02816.includes("bankFetch('/status', BANK_STATUS_TIMEOUT_MS)"));
+assert.ok(appSrc02816.includes("bankFetch(`/transactions${force ? '?force=1' : ''}`, BANK_TX_TIMEOUT_MS)"));
+assert.ok(appSrc02816.includes("bankFetch('/transactions', BANK_TX_TIMEOUT_MS)"));
+assert.ok(appSrc02816.includes('async function recoverForcedBankSync('));
+const bankSrvSrc = readFileSync(new URL('../backend/server.py', import.meta.url), 'utf8');
+assert.ok(bankSrvSrc.includes('_FETCH_LOCK = threading.Lock()'));
+assert.ok(bankSrvSrc.includes('_FETCH_LOCK.acquire(blocking=False)'));
+assert.ok(bankSrvSrc.includes('"cached": True'));
+assert.ok(bankSrvSrc.includes('_FETCH_LOCK.release()'));
+console.log("ok bank-sync-timeout-02816");
