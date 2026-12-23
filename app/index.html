@@ -14,10 +14,28 @@
 <script>try{var th=JSON.parse(localStorage.getItem('settings')||'{}').theme;if(th==='light'||th==='dark')document.documentElement.dataset.theme=th;}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 <title>Purrse</title>
+<meta name="description" content="Purrse: il bilancio di casa in chiaro. Entrate, uscite e buste di spesa per ciclo di stipendio, con dati di esempio.">
+<link rel="canonical" href="https://samuelenigro97-prog.github.io/purrse/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Purrse — il bilancio di casa in chiaro">
+<meta property="og:description" content="Entrate, uscite e buste di spesa per ciclo di stipendio. Demo pubblica con dati di esempio.">
+<meta property="og:url" content="https://samuelenigro97-prog.github.io/purrse/">
+<meta property="og:image" content="https://samuelenigro97-prog.github.io/purrse/og-cover.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Purrse — il bilancio di casa in chiaro">
+<meta name="twitter:description" content="Entrate, uscite e buste di spesa per ciclo di stipendio. Demo pubblica con dati di esempio.">
+<meta name="twitter:image" content="https://samuelenigro97-prog.github.io/purrse/og-cover.png">
 </head>
 <body>
+<h1 class="visually-hidden">Purrse — bilancio di casa</h1>
 <main id="view"></main>
 <nav id="nav"></nav>
+<noscript>
+  <p>Purrse è un'app per il bilancio di casa: segue entrate e uscite per ciclo
+  di stipendio (dal 10 al 9), divide la spesa in Necessità, Desideri e
+  Risparmio e dice quanto puoi ancora spendere. Questa è la demo pubblica con
+  dati di esempio: per usarla serve JavaScript attivo.</p>
+</noscript>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

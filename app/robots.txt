@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://samuelenigro97-prog.github.io/purrse/sitemap.xml
