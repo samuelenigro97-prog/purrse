@@ -361,7 +361,7 @@ const acctCard = () => {
     const fc = forecastMonthEnd(txs, store.recurrents, today, accs, labelOverrides(), CYCLE_START_DAY, splitPct());
     spend = `<div class="spendrow"><div class="slab">Puoi spendere ancora</div><div class="samt">${eur(fc.safeToSpend)}</div><div class="ssub">fino al ${fullDate(fc.cycleEnd)} · ≈ ${eur(fc.dailyQuota)} al giorno</div></div>`;
   }
-  return `<button class="acctcard" data-pickacc="1" aria-label="Cambia conto"><span class="wm">purrse</span><div class="bal">${eur(bal)}</div><div class="pillrow"><span class="pill">${icon('wallet', 15)} ${esc(a ? a.name : 'Tutti i conti')}</span><span class="sub">${a ? esc(ACCOUNT_TYPES[a.type] || 'Conto') : 'Saldo totale'}</span></div>${spend}</button>`;
+  return `<button class="acctcard" data-pickacc="1" aria-label="Cambia conto"><div class="bal">${eur(bal)}</div><div class="pillrow"><span class="sub">${a ? esc(ACCOUNT_TYPES[a.type] || 'Conto') : 'Saldo totale'}</span></div>${spend}</button>`;
 };
 
 // Illustrazione obiettivo (v0.26): la mascotte Purrse in grande nella
