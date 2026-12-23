@@ -412,9 +412,9 @@ const alertsCard = () => {
   if (!alerts.length) return '';
   const line = a => {
     const x = `<button type="button" class="alertx" data-dismissalert="${esc(alertKey(a))}" aria-label="Chiudi avviso">✕</button>`;
-    if (a.type === 'renewal') return `<p class="hint alertline" style="margin:2px 0"><span>\u{1F514} <b>${esc(a.name)}</b>: rinnovo il ${esc(a.date)} · ${eur(a.amount)}</span>${x}</p>`;
-    if (a.type === 'large') return `<p class="hint alertline" style="margin:2px 0"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: movimento grande ${eur(a.amount)} · ${esc(a.date)}</span>${x}</p>`;
-    return `<p class="hint alertline" style="margin:2px 0"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: spesa insolita ${eur(a.amount)} (${esc(a.category)}) · ${esc(a.date)}</span>${x}</p>`;
+    if (a.type === 'renewal') return `<p class="hint alertline"><span>\u{1F514} <b>${esc(a.name)}</b>: rinnovo il ${esc(a.date)} · ${eur(a.amount)}</span>${x}</p>`;
+    if (a.type === 'large') return `<p class="hint alertline"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: movimento grande ${eur(a.amount)} · ${esc(a.date)}</span>${x}</p>`;
+    return `<p class="hint alertline"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: spesa insolita ${eur(a.amount)} (${esc(a.category)}) · ${esc(a.date)}</span>${x}</p>`;
   };
   return `<div class="card"><h3 style="font-weight:500;margin-bottom:6px">Avvisi</h3>${alerts.map(line).join('')}</div>`;
 };

@@ -34,6 +34,9 @@
   --artbg:linear-gradient(180deg,#2a1a47,#1e1233);
   --ghost:#241640;
   --ghostline:#3d2766;
+  --alertx-bg:#c99eff24;
+  --alertx-bg-act:#c99eff3d;
+  --alertx-line:#c99eff38;
 }
 @media (prefers-color-scheme: light){
   :root:not([data-theme="dark"]){
@@ -62,6 +65,9 @@
     --artbg:linear-gradient(180deg,#efe6fa,#e6d9f8);
     --ghost:#ffffff;
     --ghostline:#e3d3f7;
+    --alertx-bg:#7c3aed18;
+    --alertx-bg-act:#7c3aed2e;
+    --alertx-line:#7c3aed2b;
   }
 }
 :root[data-theme="light"]{
@@ -90,6 +96,9 @@
   --artbg:linear-gradient(180deg,#efe6fa,#e6d9f8);
   --ghost:#ffffff;
   --ghostline:#e3d3f7;
+  --alertx-bg:#7c3aed18;
+  --alertx-bg-act:#7c3aed2e;
+  --alertx-line:#7c3aed2b;
 }
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -315,7 +324,11 @@ button.ndnote{width:100%;background:none;border:0;text-align:left;cursor:pointer
 .savedf-apply{font-weight:500}
 .savedf-del{color:var(--m);font-size:16px;line-height:1}
 
-/* v0.28.10: righe avviso chiudibili — testo a sinistra, ✕ a destra */
-p.alertline{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
-p.alertline>span{flex:1}
-.alertx{background:none;border:0;color:var(--m);font-size:13px;line-height:1.5;padding:0 2px;cursor:pointer;flex:none}
+/* v0.28.15: righe avviso chiudibili — testo flex a sinistra, ✕ circolare ben visibile e toccabile a destra */
+p.alertline{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0;padding:6px 0}
+p.alertline+p.alertline{border-top:1px solid var(--line)}
+p.alertline:last-child{padding-bottom:0}
+p.alertline>span{flex:1;min-width:0}
+.alertx{-webkit-appearance:none;appearance:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;min-width:36px;min-height:36px;margin-left:auto;padding:0;border-radius:50%;background:var(--alertx-bg);border:1px solid var(--alertx-line);color:var(--t);font-size:17px;font-weight:600;line-height:1;cursor:pointer;flex:none;transition:background .15s ease,transform .1s ease}
+.alertx:hover{background:var(--alertx-bg-act)}
+.alertx:active{background:var(--alertx-bg-act);transform:scale(.94)}
