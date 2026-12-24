@@ -952,6 +952,56 @@ export function applyLearnedRules(txs, learned) {
   return { tx, changed };
 }
 
+function isMerchantKeyFor(key, target) {
+  const k = String(key || '').trim().toLowerCase();
+  return k === target || k.startsWith(target + ' ');
+}
+
+// Migrazione UNA TANTUM (24/12/2026): riparazione PayPal Regali -> Shopping
+// e rimozione delle due regole apprese PayPal -> Regali e Unieuro -> Regali.
+// - Protetta dal flag `store.fixPaypalRegali20261224`: se gia' presente non fa
+//   nulla; al termine del giro imposta sempre il flag con qualsiasi esito.
+// - Ogni uscita PayPal attualmente in 'Regali' passa a 'Shopping' con
+//   catManual: true, CON ECCEZIONE ASSOLUTA della transazione da -128,00 EUR
+//   del 2026-12-22 (che resta 'Regali').
+// - Cancella da `learned` solo le regole che puntano a 'Regali' per la chiave
+//   esercente PayPal o Unieuro; non tocca nessun'altra regola ne' alcuna
+//   transazione Unieuro.
+export function migratePaypalRegali20261224(st) {
+  if (!st || st.fixPaypalRegali20261224) return { ran: false, txFixed: 0, rulesRemoved: 0 };
+  let txFixed = 0;
+  const curTx = Array.isArray(st.tx) ? st.tx : [];
+  const nextTx = curTx.map(t => {
+    if (!t || isTransfer(t)) return t;
+    const amt = Number(t.amount) || 0;
+    if (amt >= 0) return t;
+    if (t.category !== 'Regali') return t;
+    const key = merchantKey(t);
+    if (!isMerchantKeyFor(key, 'paypal')) return t;
+    const date = String(t.date || '').slice(0, 10);
+    if (date === '2026-12-22' && Math.round(amt * 100) === -12800) return t;
+    txFixed++;
+    return { ...t, category: 'Shopping', catManual: true };
+  });
+  if (txFixed > 0) st.tx = nextTx;
+
+  let rulesRemoved = 0;
+  const curLearned = (st.learned && typeof st.learned === 'object') ? st.learned : {};
+  const nextLearned = {};
+  for (const [k, cat] of Object.entries(curLearned)) {
+    const nk = merchantKey(k);
+    if (cat === 'Regali' && (isMerchantKeyFor(nk, 'paypal') || isMerchantKeyFor(nk, 'unieuro'))) {
+      rulesRemoved++;
+      continue;
+    }
+    nextLearned[k] = cat;
+  }
+  if (rulesRemoved > 0) st.learned = nextLearned;
+
+  st.fixPaypalRegali20261224 = true;
+  return { ran: true, txFixed, rulesRemoved };
+}
+
 // Famiglia di intervallo tra due addebiti consecutivi: 'W' settimanale
 // (~7 o ~14 giorni), 'M' mensile (~1 o ~2 mesi), '' altro.
 function gapFamily(g) {

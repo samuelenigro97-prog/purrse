@@ -1409,3 +1409,84 @@ import { similarMerchantTxs } from '../app/js/logic.js';
   assert.ok(swSrc02819.includes("const V = 'v55'"));
 }
 console.log("ok no-auto-category-rules-02819");
+
+// v0.28.20 Parte 1: migrazione una tantum PayPal Regali -> Shopping (eccezione
+// -128,00 EUR del 2026-12-22) e rimozione regole apprese PayPal/Unieuro -> Regali.
+import { migratePaypalRegali20261224 } from '../app/js/logic.js';
+{
+  const simStore = {
+    tx: [
+      { id: 'pp-73', date: '2026-12-12', amount: -73.96, name: 'PayPal', description: 'ADEUDO // PAYPAL', category: 'Regali' },
+      { id: 'pp-13', date: '2026-12-18', amount: -13.98, name: 'PayPal', description: 'ADEUDO // PAYPAL', category: 'Regali' },
+      { id: 'pp-128', date: '2026-12-22', amount: -128.00, name: 'PayPal', description: 'ADEUDO // PAYPAL', category: 'Regali' },
+      { id: 'un-33', date: '2026-12-15', amount: -33.42, name: 'Unieuro', description: 'PAGO CON TARJETA // UNIEURO', category: 'Regali' },
+      // Casi di contorno: PayPal -128 in data diversa -> Shopping; entrata PayPal -> non toccata;
+      // PayPal in categoria diversa da Regali -> non toccata.
+      { id: 'pp-128-other', date: '2026-12-10', amount: -128.00, name: 'PayPal', description: 'PayPal altro giorno', category: 'Regali' },
+      { id: 'pp-in', date: '2026-12-20', amount: 25.00, name: 'PayPal', description: 'Rimborso PayPal', category: 'Regali' },
+      { id: 'pp-othercat', date: '2026-12-19', amount: -19.99, name: 'PayPal', description: 'PayPal', category: 'Tempo libero' },
+    ],
+    learned: {
+      ...learnRule({}, { name: 'PayPal' }, 'Regali'),
+      ...learnRule({}, { name: 'Unieuro' }, 'Regali'),
+      conad: 'Alimentari e supermercati',
+      feltrinelli: 'Regali',
+      amazon: 'Shopping',
+    },
+    fixPaypalRegali20261224: false,
+  };
+
+  const r1 = migratePaypalRegali20261224(simStore);
+  assert.equal(r1.ran, true);
+  assert.equal(r1.txFixed, 3);
+  assert.equal(r1.rulesRemoved, 2);
+  assert.equal(simStore.fixPaypalRegali20261224, true);
+
+  const byId = Object.fromEntries(simStore.tx.map(t => [t.id, t]));
+  assert.equal(byId['pp-73'].category, 'Shopping');
+  assert.equal(byId['pp-73'].catManual, true);
+  assert.equal(byId['pp-13'].category, 'Shopping');
+  assert.equal(byId['pp-13'].catManual, true);
+  assert.equal(byId['pp-128'].category, 'Regali');
+  assert.equal(byId['pp-128'].catManual, undefined);
+  assert.equal(byId['un-33'].category, 'Regali');
+  assert.equal(byId['pp-128-other'].category, 'Shopping');
+  assert.equal(byId['pp-128-other'].catManual, true);
+  assert.equal(byId['pp-in'].category, 'Regali');
+  assert.equal(byId['pp-othercat'].category, 'Tempo libero');
+
+  // Entrambe le regole PayPal->Regali e Unieuro->Regali sono sparite; le altre intatte.
+  assert.equal('paypal' in simStore.learned, false);
+  assert.equal('unieuro' in simStore.learned, false);
+  assert.equal(simStore.learned.conad, 'Alimentari e supermercati');
+  assert.equal(simStore.learned.feltrinelli, 'Regali');
+  assert.equal(simStore.learned.amazon, 'Shopping');
+
+  // Anche riapplicando regole apprese (e un eventuale sync) i PayPal riparati restano Shopping.
+  const afterRules = applyLearnedRules(simStore.tx, { paypal: 'Altro' });
+  const afterById = Object.fromEntries(afterRules.tx.map(t => [t.id, t]));
+  assert.equal(afterById['pp-73'].category, 'Shopping');
+  assert.equal(afterById['pp-13'].category, 'Shopping');
+
+  // Seconda esecuzione: flag gia' impostato -> non tocca nulla nemmeno se compaiono nuovi dati.
+  simStore.tx.push({ id: 'pp-later', date: '2026-12-25', amount: -10, name: 'PayPal', description: 'PayPal', category: 'Regali' });
+  simStore.learned.paypal = 'Regali';
+  const r2 = migratePaypalRegali20261224(simStore);
+  assert.deepEqual(r2, { ran: false, txFixed: 0, rulesRemoved: 0 });
+  assert.equal(simStore.tx.find(t => t.id === 'pp-later').category, 'Regali');
+  assert.equal(simStore.learned.paypal, 'Regali');
+
+  // Store vuoto/demo: nessuna modifica ma il flag viene comunque impostato.
+  const emptyStore = { tx: [{ id: 'd1', date: '2026-12-12', amount: -50, name: 'Supermercato', category: 'Alimentari e supermercati' }], learned: {}, fixPaypalRegali20261224: false };
+  const rEmpty = migratePaypalRegali20261224(emptyStore);
+  assert.deepEqual(rEmpty, { ran: true, txFixed: 0, rulesRemoved: 0 });
+  assert.equal(emptyStore.fixPaypalRegali20261224, true);
+
+  // Verifica wiring in app.js: flag in store e chiamata PRIMA di applyLearnedRules.
+  const appSrcMig = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrcMig.includes('get fixPaypalRegali20261224()'));
+  const migPos = appSrcMig.indexOf('migratePaypalRegali20261224(store)');
+  const lrPos = appSrcMig.indexOf('applyLearnedRules(store.tx, store.learned)');
+  assert.ok(migPos > 0 && lrPos > migPos);
+}
+console.log("ok paypal-regali-migration-20261224");
