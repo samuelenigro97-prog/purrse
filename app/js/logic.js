@@ -2,7 +2,7 @@
 // divisione movimenti, stato budget, andamenti e confronti tra mesi, export.
 // Usata da app.js e coperta da tests/test.mjs.
 
-import { labelForCategory, merchantKey, isSalaryText, isFitnessText } from './categorize.js';
+import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText } from './categorize.js';
 
 export const isTransfer = t => t && t.type === 'transfer';
 
@@ -1244,4 +1244,23 @@ export function normalizeSavedFilters(list) {
   return list
     .filter(x => x && typeof x.name === 'string' && x.name.trim())
     .map(x => ({ id: String(x.id || x.name), name: x.name.trim(), filter: deserializeFilter(x.filter || x.params || x) }));
+}
+
+// Macro-sezione N&D di una categoria per la UI (Dettaglio e selettore categorie).
+// Riusa direttamente labelForCategory + migrateLabelOverrides + LABEL_NAMES senza
+// duplicare la mappa CATEGORY_LABELS né alterare la logica N&D esistente.
+export function catSection(category, overrides = {}) {
+  const c = String(category || '').trim();
+  if (!c || c === 'uncategorized') return { key: null, label: 'Da assegnare' };
+  const key = labelForCategory(c, migrateLabelOverrides(overrides));
+  if (key && LABEL_NAMES[key]) return { key, label: LABEL_NAMES[key] };
+  if (CATEGORIES[c]?.group === 'Entrate') return { key: 'entrate', label: 'Entrate' };
+  return { key: null, label: 'Da assegnare' };
+}
+
+// Gate schermata di blocco connessione al Mac: attivo SOLO su host Tailscale (*.ts.net).
+// Su github.io, localhost, 127.0.0.1 o qualsiasi altro host non si attiva mai.
+export function shouldEnableHealthGate(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return h.endsWith('.ts.net') && h.length > '.ts.net'.length;
 }

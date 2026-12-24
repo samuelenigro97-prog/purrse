@@ -1199,3 +1199,37 @@ assert.ok(bankSrvSrc.includes('_FETCH_LOCK.acquire(blocking=False)'));
 assert.ok(bankSrvSrc.includes('"cached": True'));
 assert.ok(bankSrvSrc.includes('_FETCH_LOCK.release()'));
 console.log("ok bank-sync-timeout-02816");
+
+// v0.28.17: Modifica A — sezione N&D visibile per ogni categoria (riusa mappa esistente)
+// e Modifica B — gate schermata di blocco connessione al Mac attivo solo su *.ts.net.
+import { catSection, shouldEnableHealthGate } from '../app/js/logic.js';
+assert.deepEqual(catSection('Casa'), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Alimentari e supermercati'), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Shopping'), { key: 'desideri', label: 'Desideri' });
+assert.deepEqual(catSection('Ristoranti e bar'), { key: 'desideri', label: 'Desideri' });
+assert.deepEqual(catSection('Stipendio'), { key: 'entrate', label: 'Entrate' });
+assert.deepEqual(catSection('Altro'), { key: null, label: 'Da assegnare' });
+assert.deepEqual(catSection('uncategorized'), { key: null, label: 'Da assegnare' });
+assert.deepEqual(catSection(''), { key: null, label: 'Da assegnare' });
+assert.deepEqual(catSection('Shopping', { Shopping: 'necessita' }), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Casa', { Casa: 'obblighi' }), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Shopping', { Shopping: '' }), { key: null, label: 'Da assegnare' });
+assert.equal(shouldEnableHealthGate('mio-mac.tail12345.ts.net'), true);
+assert.equal(shouldEnableHealthGate('MIO-MAC.tail12345.ts.net'), true);
+assert.equal(shouldEnableHealthGate('esempio.github.io'), false);
+assert.equal(shouldEnableHealthGate('127.0.0.1'), false);
+assert.equal(shouldEnableHealthGate('localhost'), false);
+assert.equal(shouldEnableHealthGate(''), false);
+assert.equal(shouldEnableHealthGate('.ts.net'), false);
+assert.equal(shouldEnableHealthGate('foo.ts.net.evil.com'), false);
+const appSrc02817 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+assert.ok(appSrc02817.includes('<span class="kl">Sezione</span>'));
+assert.ok(appSrc02817.includes('catSection(c, ov)'));
+assert.ok(appSrc02817.includes('const HEALTH_TIMEOUT_MS = 6000;'));
+assert.ok(appSrc02817.includes('shouldEnableHealthGate(location.hostname)'));
+assert.ok(appSrc02817.includes('Connessione al Mac assente'));
+assert.ok(appSrc02817.includes('href="tailscale://" target="_self"'));
+assert.ok(appSrc02817.includes('id="mac-health-retry"'));
+const swSrc02817 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+assert.ok(swSrc02817.includes("const V = 'v53'"));
+console.log("ok nd-section-and-health-gate-02817");

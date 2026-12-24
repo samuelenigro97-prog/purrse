@@ -17,6 +17,7 @@ import {
   smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
   makeTransferPair, removeTxWithPeer, transferPeerOf,
   goalProgress, applyGoalContribution, normalizeRecurrent,
+  catSection, shouldEnableHealthGate,
 } from './logic.js';
 
 // URL del backend banca (vedi cartella backend/ nel repo): vuoto = percorso
@@ -829,6 +830,7 @@ function txDetailScreen(id) {
   const acc = accById(raw.accountId);
   const t = normalizeTx(raw, acc?.currency || 'EUR');
   const tr = isTransfer(t);
+  const sec = catSection(t.category, labelOverrides());
   const heroTile = tr ? badge('swap', '#8282a8', 64) : badge(cat(t.category).icon, cat(t.category).color, 64);
 
   const pills = [];
@@ -859,7 +861,8 @@ function txDetailScreen(id) {
     <div class="kvrow"><span class="kl">Data</span><span class="kv"><span>${fullDate(t.date)}</span></span></div>
     ${tr
       ? `<div class="kvrow"><span class="kl">Categoria</span><span class="kv">${badge('swap', '#8282a8', 26)}<span>Trasferimento interno</span></span></div>`
-      : `<button class="kvrow act" data-pickdetailcat="${esc(t.id)}"><span class="kl">Categoria</span><span class="kv">${badge(cat(t.category).icon, cat(t.category).color, 26)}<span>${esc(t.category)}</span><span class="chev">${icon('chev', 20)}</span></span></button>`}
+      : `<button class="kvrow act" data-pickdetailcat="${esc(t.id)}"><span class="kl">Categoria</span><span class="kv">${badge(cat(t.category).icon, cat(t.category).color, 26)}<span>${esc(t.category)}</span><span class="chev">${icon('chev', 20)}</span></span></button>
+    <div class="kvrow"><span class="kl">Sezione</span><span class="kv"><span class="labchip ${sec.key || 'unassigned'}">${esc(sec.label)}</span></span></div>`}
     <div class="kvrow"><span class="kl">Wallet</span><span class="kv">${badge(acc?.type === 'cash' ? 'money' : 'wallet', '#6e349c', 26)}<span>${esc(acc?.name || 'Conto')}</span></span></div>
     <div class="kvrow"><span class="kl">Dettagli grezzi</span><span class="kv raw"><span>${esc(t.description || t.name || '')}</span></span></div>
   </div>
@@ -995,8 +998,12 @@ function pickerScreen(sc) {
     const allOpt = sc.target === 'filterCat'
       ? `<button class="row" data-pickval=""><span class="n"><span>Tutte le categorie</span></span>${!cur ? `<span class="chk">${icon('check')}</span>` : ''}</button>`
       : '';
-    const cats = Object.keys(CATEGORIES).filter(c => !q || c.toLowerCase().includes(q) || (cat(c).sub || '').toLowerCase().includes(q));
-    rows = allOpt + cats.map(c => `<button class="row" data-pickval="${esc(c)}">${badge(cat(c).icon, cat(c).color, 38)}<span class="n"><span>${esc(c)}</span><small>${esc(cat(c).sub)}</small></span>${cur === c ? `<span class="chk">${icon('check')}</span>` : ''}</button>`).join('');
+    const ov = labelOverrides();
+    const cats = Object.keys(CATEGORIES).filter(c => !q || c.toLowerCase().includes(q) || (cat(c).sub || '').toLowerCase().includes(q) || catSection(c, ov).label.toLowerCase().includes(q));
+    rows = allOpt + cats.map(c => {
+      const sec = catSection(c, ov);
+      return `<button class="row" data-pickval="${esc(c)}">${badge(cat(c).icon, cat(c).color, 38)}<span class="n"><span class="catrow-head"><span class="catrow-name">${esc(c)}</span><span class="labchip ${sec.key || 'unassigned'}">${esc(sec.label)}</span></span><small>${esc(cat(c).sub)}</small></span>${cur === c ? `<span class="chk">${icon('check')}</span>` : ''}</button>`;
+    }).join('');
   } else if (sc.target === 'filterType') {
     rows = Object.entries(TYPE_LABELS).map(([k, l]) => `<button class="row" data-pickval="${k}"><span class="n"><span>${esc(k === 'all' ? 'Tutti i tipi' : l)}</span></span>${S.fType === k ? `<span class="chk">${icon('check')}</span>` : ''}</button>`).join('');
   } else if (sc.target === 'filterTag') {
@@ -1217,6 +1224,94 @@ async function resolveBankToken() {
 
 const BANK_STATUS_TIMEOUT_MS = 15000;
 const BANK_TX_TIMEOUT_MS = 180000;
+const HEALTH_TIMEOUT_MS = 6000;
+const HEALTH_GATE_ACTIVE = shouldEnableHealthGate(location.hostname);
+
+async function pingMacHealth() {
+  const tok = BANK_TOKEN || store.bankToken;
+  const headers = tok ? { 'X-Bank-Token': tok } : {};
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${bankBase()}/status`, { headers, cache: 'no-store', signal: ctrl.signal });
+    return Boolean(res && res.ok);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let healthInFlight = null;
+
+function healthKeyGuard(e) {
+  const ov = document.getElementById('mac-health-overlay');
+  if (!ov) return;
+  if (e.key === 'Escape' || !ov.contains(document.activeElement)) {
+    if (e.key !== 'Tab') e.preventDefault();
+    e.stopPropagation();
+  }
+}
+
+function showMacHealthOverlay() {
+  if (document.getElementById('mac-health-overlay')) return;
+  const el = document.createElement('div');
+  el.id = 'mac-health-overlay';
+  el.className = 'health-overlay';
+  el.setAttribute('role', 'alertdialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-labelledby', 'mac-health-title');
+  el.innerHTML = `<div class="health-card">
+    <div class="health-icon" aria-hidden="true">${icon('ban', 28)}</div>
+    <h2 id="mac-health-title">Connessione al Mac assente</h2>
+    <p>Purrse non raggiunge il Mac: di solito è Tailscale spento sul telefono. Accendilo e riprova.</p>
+    <div class="health-acts">
+      <a class="btn" href="tailscale://" target="_self">Apri Tailscale</a>
+      <button type="button" class="btn sec2" id="mac-health-retry">Riprova</button>
+    </div>
+  </div>`;
+  el.querySelector('#mac-health-retry').addEventListener('click', () => {
+    runHealthCheck({ triggerAutoSync: true });
+  });
+  document.body.appendChild(el);
+  document.body.classList.add('health-locked');
+  window.addEventListener('keydown', healthKeyGuard, true);
+}
+
+function hideMacHealthOverlay() {
+  const el = document.getElementById('mac-health-overlay');
+  if (!el) return false;
+  el.remove();
+  document.body.classList.remove('health-locked');
+  window.removeEventListener('keydown', healthKeyGuard, true);
+  return true;
+}
+
+function maybeAutoSyncBank() {
+  if ((store.bankMigrated || store.tx.length === 0) && shouldAutoSyncBank(store.lastBankSync)) {
+    syncBank({ force: false, silent: true, wipeLocalFirst: false }).catch(() => {});
+  }
+}
+
+async function runHealthCheck({ triggerAutoSync = false } = {}) {
+  if (!HEALTH_GATE_ACTIVE) return true;
+  if (healthInFlight) return healthInFlight;
+  const retryBtn = document.getElementById('mac-health-retry');
+  if (retryBtn) { retryBtn.disabled = true; retryBtn.textContent = 'Verifica in corso…'; }
+  healthInFlight = (async () => {
+    const ok = await pingMacHealth();
+    if (ok) {
+      const wasShown = hideMacHealthOverlay();
+      if (triggerAutoSync || wasShown) maybeAutoSyncBank();
+    } else {
+      showMacHealthOverlay();
+      const btn = document.getElementById('mac-health-retry');
+      if (btn) { btn.disabled = false; btn.textContent = 'Riprova'; }
+    }
+    return ok;
+  })().finally(() => { healthInFlight = null; });
+  return healthInFlight;
+}
 
 async function bankFetch(path, timeoutMs = BANK_STATUS_TIMEOUT_MS) {
   const tok = await resolveBankToken();
@@ -1940,10 +2035,19 @@ document.addEventListener('change', e => {
 applyTheme();
 render();
 
-// Auto-sync silenziosa all'avvio se l'ultima sincronizzazione ha piu' di 6 ore
-// (non parte in silenzio se esistono movimenti locali non ancora migrati: quelli richiedono conferma esplicita).
-if ((store.bankMigrated || store.tx.length === 0) && shouldAutoSyncBank(store.lastBankSync)) {
-  syncBank({ force: false, silent: true, wipeLocalFirst: false }).catch(() => {});
+// Gate salute Mac (attivo SOLO su *.ts.net): verifica la raggiungibilita' del
+// server all'avvio e a ogni ritorno in primo piano per evitare di mostrare dati
+// locali vecchi quando Tailscale e' spento sul telefono. Su tutti gli altri host
+// il comportamento resta invariato.
+if (HEALTH_GATE_ACTIVE) {
+  runHealthCheck({ triggerAutoSync: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') runHealthCheck({ triggerAutoSync: true });
+  });
+} else {
+  // Auto-sync silenziosa all'avvio se l'ultima sincronizzazione ha piu' di 6 ore
+  // (non parte in silenzio se esistono movimenti locali non ancora migrati: quelli richiedono conferma esplicita).
+  maybeAutoSyncBank();
 }
 
 // Service worker solo sul web (http/https): nella versione desktop macOS

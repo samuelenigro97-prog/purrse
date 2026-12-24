@@ -261,6 +261,12 @@ p.hint{color:var(--m);font-size:14px;line-height:1.5}
 .labchip.obblighi{background:#ffb02026;color:var(--amber)}
 .labchip.necessita{background:#32d97b24;color:var(--g)}
 .labchip.desideri{background:#ff2e8824;color:var(--pink)}
+.labchip.entrate{background:var(--pl);color:var(--p)}
+.labchip.unassigned{background:var(--line);color:var(--m)}
+.row .n .catrow-head{display:flex;align-items:center;gap:6px;min-width:0;overflow:visible}
+.row .n .catrow-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.row .n .labchip{margin-left:0;flex:none}
+.kvrow .kv .labchip{font-size:13px;padding:3px 10px;margin-left:0}
 .kvrow select.inline{border:0;background:transparent;color:var(--t);font:inherit;font-size:15px;font-weight:500;text-align:right;max-width:180px;padding:4px 0}
 .kvrow select.inline option{color:#111}
 .ndnote{display:flex;justify-content:space-between;color:var(--m);font-size:14px;padding:11px 0 2px;font-variant-numeric:tabular-nums}
@@ -332,3 +338,15 @@ p.alertline>span{flex:1;min-width:0}
 .alertx{-webkit-appearance:none;appearance:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;min-width:36px;min-height:36px;margin-left:auto;padding:0;border-radius:50%;background:var(--alertx-bg);border:1px solid var(--alertx-line);color:var(--t);font-size:17px;font-weight:600;line-height:1;cursor:pointer;flex:none;transition:background .15s ease,transform .1s ease}
 .alertx:hover{background:var(--alertx-bg-act)}
 .alertx:active{background:var(--alertx-bg-act);transform:scale(.94)}
+
+/* v0.28.17: schermata di blocco connessione al Mac (attiva solo su *.ts.net) */
+body.health-locked{overflow:hidden}
+a.btn{text-decoration:none;text-align:center}
+.health-overlay{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));background:var(--bg);background-image:radial-gradient(ellipse 90% 340px at 50% -110px,var(--glow),transparent 72%)}
+.health-card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:28px 22px;max-width:400px;width:100%;box-shadow:var(--sh);text-align:center}
+.health-icon{width:56px;height:56px;border-radius:50%;background:var(--rl);color:var(--r);display:inline-grid;place-items:center;margin:0 auto 14px}
+.health-card h2{font-size:21px;font-weight:700;letter-spacing:-.01em;margin:0 0 10px;color:var(--t)}
+.health-card p{font-size:15.5px;line-height:1.5;color:var(--m);margin:0 0 20px}
+.health-acts{display:flex;flex-direction:column;gap:10px}
+.health-acts .btn{margin-top:0}
+.health-acts .btn:disabled{opacity:.65;cursor:wait}
