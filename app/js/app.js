@@ -11,7 +11,7 @@ import {
   labelSavingsRate, savingsEnvelope, ndBarMetrics, spendBarTone, savingsGoalSteps, numUp,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
-  learnRule, applyLearnedRules, applyRecurringDetection,
+  learnRule, similarMerchantTxs, applyLearnedRules, applyRecurringDetection,
   subscriptions, forecastMonthEnd, categoryAverages,
   CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare, cumulativeCycleSeries,
   smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
@@ -241,6 +241,7 @@ const S = {
   selectMode: false,
   selectedIds: [],
   savingFilter: false,
+  catConfirm: null,
   bank: { state: 'idle', linked: false, bank: '', linkedAt: '', lastFetch: '', txCount: null, syncing: false, msg: '', confirmMigrate: false },
 };
 
@@ -793,6 +794,26 @@ function migrationModal() {
       <div class="modal-acts">
         <button class="btn sec2" data-bankmig="cancel">Annulla</button>
         <button class="btn" data-bankmig="confirm">Conferma</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function catConfirmModal() {
+  const cc = S.catConfirm;
+  if (!cc) return '';
+  const n = cc.ids.length;
+  const merch = cc.merchant ? ` ${esc(cc.merchant)}` : '';
+  const body = n === 1
+    ? `Applicare "${esc(cc.category)}" anche all'altro movimento${merch}?`
+    : `Applicare "${esc(cc.category)}" anche agli altri ${n} movimenti${merch}?`;
+  return `<div class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="catc-title">
+    <div class="modal-box">
+      <h3 id="catc-title">Applica agli altri movimenti?</h3>
+      <p>${body}</p>
+      <div class="modal-acts">
+        <button class="btn sec2" data-catconfirm="only">Solo questo</button>
+        <button class="btn" data-catconfirm="all">Applica a tutti</button>
       </div>
     </div>
   </div>`;
@@ -1570,15 +1591,37 @@ async function runAIClassify() {
   }
 }
 
-// Cambio categoria con apprendimento: salva la regola per l'origine
-// normalizzata e la applica subito agli altri movimenti con la stessa
-// origine che non sono stati categorizzati a mano. Il movimento corretto
-// dall'utente diventa manuale (catManual): nessuna automazione lo tocca piu'.
+// Propone la conferma se esistono altri movimenti dello stesso commerciante
+// con categoria diversa: senza conferma esplicita non viene creata nessuna
+// regola e nessun altro movimento viene toccato.
+function queueCategoryConfirm(txList, t, c) {
+  const others = similarMerchantTxs(txList, t, c);
+  if (!others.length) { S.catConfirm = null; return; }
+  const merchant = String(t.name || merchantKey(t) || '').trim();
+  S.catConfirm = { tx: t, category: c, merchant, ids: others.map(x => x.id) };
+}
+
+// Cambio categoria manuale: si applica SOLO a questa transazione (catManual).
+// Nessuna regola viene creata o aggiornata in silenzio, nessuna riapplicazione
+// automatica agli altri movimenti.
 function applyCategory(tx, t, c) {
-  const learned = learnRule(store.learned, t, c);
+  const updated = { ...t, category: c, catManual: true };
+  const nextTx = tx.map(x => x.id === t.id ? updated : x);
+  store.tx = nextTx;
+  queueCategoryConfirm(nextTx, updated, c);
+}
+
+// Conferma esplicita «Applica a tutti»: crea/aggiorna la regola per il
+// commerciante e applica la categoria agli N movimenti proposti nel dialogo.
+function confirmApplyCategoryToAll() {
+  const cc = S.catConfirm;
+  S.catConfirm = null;
+  if (!cc) { render(); return; }
+  const learned = learnRule(store.learned, cc.tx, cc.category);
   store.learned = learned;
-  const base = tx.map(x => x.id === t.id ? { ...x, category: c, catManual: true } : x);
-  store.tx = applyLearnedRules(base, learned).tx;
+  const ids = new Set(cc.ids);
+  store.tx = store.tx.map(x => ids.has(x.id) ? { ...x, category: cc.category } : x);
+  render();
 }
 
 function saveTxDraft() {
@@ -1652,8 +1695,10 @@ function saveTxDraft() {
       recManual: true,
       seen: true,
     }, acc?.currency || 'EUR');
-    store.tx = [...store.tx, t];
+    const nextTx = [...store.tx, t];
+    store.tx = nextTx;
     S.month = periodOf(t.date, startDay());
+    if (d.catTouched) queueCategoryConfirm(nextTx, t, t.category);
   } else {
     const tx = store.tx, t = tx.find(x => x.id === d.id);
     if (t) {
@@ -1682,7 +1727,7 @@ function render() {
   document.body.classList.toggle('subscreen', Boolean(sc));
   $('#nav').innerHTML = sc ? '' : nav();
   if (!sc) {
-    $('#view').innerHTML = { overview, dash, plan, account }[S.tab]() + migrationModal();
+    $('#view').innerHTML = { overview, dash, plan, account }[S.tab]() + migrationModal() + catConfirmModal();
     return;
   }
   const views = {
@@ -1701,12 +1746,13 @@ function render() {
     recEdit: recEditScreen,
     goalEdit: goalEditScreen,
   };
-  $('#view').innerHTML = (views[sc.type] || dash)() + migrationModal();
+  $('#view').innerHTML = (views[sc.type] || dash)() + migrationModal() + catConfirmModal();
 }
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if (S.bank.confirmMigrate) { e.preventDefault(); S.bank.confirmMigrate = false; render(); }
+    if (S.catConfirm) { e.preventDefault(); S.catConfirm = null; render(); }
+    else if (S.bank.confirmMigrate) { e.preventDefault(); S.bank.confirmMigrate = false; render(); }
     else if (S.stack.length) { e.preventDefault(); popScreen(); }
   }
 });
@@ -1948,6 +1994,8 @@ document.addEventListener('click', e => {
   else if (b.id === 'bank-sync') requestManualBankSync();
   else if (d.bankmig === 'cancel') { S.bank.confirmMigrate = false; render(); }
   else if (d.bankmig === 'confirm') { S.bank.confirmMigrate = false; syncBank({ force: true, silent: false, wipeLocalFirst: true }); }
+  else if (d.catconfirm === 'only') { S.catConfirm = null; render(); }
+  else if (d.catconfirm === 'all') confirmApplyCategoryToAll();
   else if (b.id === 'bk-savetoken') { store.bankUrl = ($('#bk-url')?.value || '').trim(); store.bankToken = ($('#bk-token')?.value || '').trim(); S.bank.state = 'idle'; S.bank.msg = ''; render(); }
   else if (b.id === 'save-payer') { store.settings = { ...store.settings, salaryPayer: ($('#set-payer')?.value || '').trim() }; render(); }
   else if (b.id === 'pick') $('#file').click();

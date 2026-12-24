@@ -900,6 +900,24 @@ export function learnRule(learned, tx, category) {
   return out;
 }
 
+// Altri movimenti che verrebbero toccati applicando una regola per `tx` ->
+// `newCategory`: stessa chiave commerciante (merchantKey, la stessa usata da
+// learnRule/applyLearnedRules) e categoria attuale diversa, escludendo il
+// movimento modificato, i trasferimenti, i movimenti gia' categorizzati a mano
+// (catManual) e gli accrediti da stipendio protetti dalla regola dura.
+export function similarMerchantTxs(txs, tx, newCategory) {
+  if (!Array.isArray(txs) || !tx || !newCategory) return [];
+  const key = merchantKey(tx);
+  if (!key) return [];
+  return txs.filter(x => {
+    if (!x || x.id === tx.id) return false;
+    if (x.catManual || isTransfer(x)) return false;
+    if (isSalaryText(x) || isEmployerCredit(x)) return false;
+    if (x.category === newCategory) return false;
+    return merchantKey(x) === key;
+  });
+}
+
 // Applica le regole apprese ai movimenti esistenti (al caricamento, dopo
 // import/sync e quando nasce una regola nuova). Mai ai trasferimenti e mai
 // ai movimenti con categoria scelta a mano: catManual vince sempre.

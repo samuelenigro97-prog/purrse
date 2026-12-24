@@ -1358,5 +1358,54 @@ assert.ok(appSrc02818.includes('title="${esc(debtLabel)}" aria-label="${esc(debt
 const cssSrc02818 = readFileSync(new URL('../app/style.css', import.meta.url), 'utf8');
 assert.ok(cssSrc02818.includes('.bar i.debt{position:absolute;top:0;right:0;background:var(--r)}'));
 const swSrc02818 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
-assert.ok(swSrc02818.includes("const V = 'v54'"));
+assert.match(swSrc02818, /const V = 'v\d+'/);
 console.log("ok nd-debito-cascata-02818");
+
+// v0.28.19: mai piu' apprendimento automatico al cambio categoria manuale —
+// si propone conferma esplicita solo se esistono altri movimenti dello stesso
+// commerciante con categoria diversa.
+import { similarMerchantTxs } from '../app/js/logic.js';
+{
+  // (a) Tre movimenti PayPal con categorie diverse, cambio uno in Regali ->
+  // interessati = gli altri due (es. Prozis e Unieuro Modica pagati via PayPal).
+  const pp1 = { id: 'pp1', date: '2026-12-10', amount: -25, name: 'PayPal', description: 'PayPal Regalo', category: 'Altro' };
+  const pp2 = { id: 'pp2', date: '2026-12-12', amount: -73.96, name: 'PayPal', description: 'PayPal Prozis', category: 'Alimentari e supermercati' };
+  const pp3 = { id: 'pp3', date: '2026-12-14', amount: -33.42, name: 'PayPal', description: 'PayPal Unieuro Modica', category: 'Shopping' };
+  const otherMerch = { id: 'ot1', date: '2026-12-15', amount: -12, name: 'Conad', description: 'Conad', category: 'Alimentari e supermercati' };
+  const affected = similarMerchantTxs([pp1, pp2, pp3, otherMerch], pp1, 'Regali');
+  assert.deepEqual(affected.map(x => x.id), ['pp2', 'pp3']);
+
+  // (b) Nessun altro movimento dello stesso commerciante -> lista vuota (niente dialogo).
+  const lone = { id: 'ln1', date: '2026-12-16', amount: -19, name: 'Libreria Feltrinelli', description: 'Libreria Feltrinelli', category: 'Shopping' };
+  assert.deepEqual(similarMerchantTxs([pp1, pp2, lone], lone, 'Regali'), []);
+
+  // (c) Movimenti dello stesso commerciante gia' con la stessa nuova categoria -> non conteggiati.
+  const ppAlready = { id: 'pp4', date: '2026-12-17', amount: -15, name: 'PayPal', description: 'PayPal Regalo 2', category: 'Regali' };
+  const affectedWithSame = similarMerchantTxs([pp1, pp2, ppAlready], pp1, 'Regali');
+  assert.deepEqual(affectedWithSame.map(x => x.id), ['pp2']);
+  assert.deepEqual(similarMerchantTxs([pp1, ppAlready], pp1, 'Regali'), []);
+
+  // Movimenti gia' manuali (catManual) e trasferimenti non vengono mai inclusi.
+  const ppManual = { id: 'pp5', date: '2026-12-18', amount: -40, name: 'PayPal', description: 'PayPal Manuale', category: 'Shopping', catManual: true };
+  const ppTransfer = { id: 'pp6', date: '2026-12-19', amount: -50, name: 'PayPal', description: 'PayPal', category: 'Contanti e servizi bancari', type: 'transfer' };
+  assert.deepEqual(similarMerchantTxs([pp1, pp2, ppManual, ppTransfer], pp1, 'Regali').map(x => x.id), ['pp2']);
+
+  // Verifica nel codice di app.js: applyCategory NON chiama piu' learnRule ne'
+  // applyLearnedRules; learnRule nasce solo dal ramo «Applica a tutti».
+  const appSrc02819 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+  const applyStart = appSrc02819.indexOf('function applyCategory(');
+  const confirmStart = appSrc02819.indexOf('function confirmApplyCategoryToAll(');
+  assert.ok(applyStart > 0 && confirmStart > applyStart);
+  const applyBody = appSrc02819.slice(applyStart, confirmStart);
+  assert.equal(applyBody.includes('learnRule('), false);
+  assert.equal(applyBody.includes('applyLearnedRules('), false);
+  assert.ok(applyBody.includes('queueCategoryConfirm('));
+  const confirmBody = appSrc02819.slice(confirmStart, appSrc02819.indexOf('function saveTxDraft('));
+  assert.ok(confirmBody.includes('learnRule('));
+  assert.equal((appSrc02819.match(/\blearnRule\(/g) || []).length, 1);
+  assert.ok(appSrc02819.includes('data-catconfirm="only">Solo questo</button>'));
+  assert.ok(appSrc02819.includes('data-catconfirm="all">Applica a tutti</button>'));
+  const swSrc02819 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+  assert.ok(swSrc02819.includes("const V = 'v55'"));
+}
+console.log("ok no-auto-category-rules-02819");
