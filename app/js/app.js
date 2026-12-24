@@ -8,7 +8,7 @@ import {
   leftAfterFixed, toCSV, parseTags, ACCOUNT_TYPES, ensureAccounts,
   accountBalance, totalBalance, ensureBankAccount, mapBankTx,
   mergeBankTransactions, shouldAutoSyncBank, monthLabelTotals, splitTargets,
-  labelSavingsRate, savingsEnvelope, spendBarTone, savingsGoalSteps, numUp,
+  labelSavingsRate, savingsEnvelope, ndBarMetrics, spendBarTone, savingsGoalSteps, numUp,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
   learnRule, applyLearnedRules, applyRecurringDetection,
@@ -553,6 +553,7 @@ const salaryPayer = () => String(store.settings.salaryPayer || '').trim().toLowe
 const ndData = () => {
   const totals = monthLabelTotals(scopedTx(), S.month, labelOverrides(), startDay());
   const targets = splitTargets(totals.income, splitPct());
+  const bars = ndBarMetrics(totals, targets);
   return {
     totals, targets,
     necSpent: totals.labels.necessita,
@@ -560,16 +561,17 @@ const ndData = () => {
     // v0.27: segno vero (entrate − uscite del ciclo): niente clamp qui,
     // chi disegna barre/percentuali limita localmente la sola grafica.
     savedReal: totals.saved,
-    // v0.28: busta Risparmio della card — parte dall'obiettivo e scende
-    // solo di sforamenti Necessità/Desideri e spese senza etichetta.
-    envelope: savingsEnvelope(totals, targets),
+    // v0.28 / v0.28.18: busta Risparmio ed erosione a cascata del debito
+    // (prima Necessità, poi Risparmio per la sola eccedenza + non etichettate).
+    envelope: bars.env,
+    bars,
   };
 };
 
 // Blocco con barra obiettivo/reale (barra di avanzamento budget).
 // Con drill ('necessita' | 'desideri') il blocco diventa un pulsante:
 // il tocco apre l'elenco dei movimenti che compongono l'importo.
-function ndBlock(title, real, target, color, realNote, overNote, drill, base, kind = 'spend', env = null) {
+function ndBlock(title, real, target, color, realNote, overNote, drill, base, kind = 'spend', env = null, bar = null) {
   // Importi sempre con i centesimi e differenza calcolata sui valori
   // mostrati (prima arrotondati al centesimo): niente arrotondamenti
   // nascosti tra obiettivo visualizzato e scostamento.
@@ -578,8 +580,11 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
   // Barra sempre valida 0–100% (v0.27): un reale negativo non deve
   // produrre una width invalida che la CSS rende come barra piena.
   const pctRaw = shownTarget > 0 ? shownReal / shownTarget * 100 : 0;
-  let p = Math.max(0, Math.min(100, pctRaw));
-  const left = r2(shownTarget - shownReal);
+  let p = bar ? bar.leftPct : Math.max(0, Math.min(100, pctRaw));
+  const debtPct = bar ? bar.debtPct : 0;
+  const debtAmount = bar ? r2(bar.debtAmount) : 0;
+  const debtReserve = kind === 'spend' && drill === 'necessita' && env ? r2(env.debtNec) : 0;
+  const left = r2(shownTarget - shownReal - debtReserve);
   // Segno vero sull'importo reale (il risparmio può essere negativo);
   // accanto a obiettivo e reale la % sulla base X (entrate del ciclo).
   const snum = v => numUp(v); // v0.28.2: numUp è già consapevole del segno
@@ -589,15 +594,15 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
   // RISPARMIO resta il suo verde: riempirla è l'obiettivo, non un rischio.
   let barColor = kind === 'save' ? color
     : { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(pctRaw)];
-  // Barra Risparmio (v0.28.2, correzione richiesta): il colore segue
-  // la quota SCALATA della busta (drawn% = scalati/obiettivo), stesse
-  // soglie delle barre spesa — verde <50%, gialla 50–84%, rossa ≥85%:
-  // più la busta scende, più la barra diventa gialla e poi rossa.
-  // Sforata oltre: barra piena rossa, come uno sforamento di spesa.
+  // Barra Risparmio (v0.28.2 -> v0.28.18): il colore segue la quota
+  // SCALATA della busta (drawn% = scalati/obiettivo), stesse soglie delle
+  // barre spesa — verde <50%, gialla 50–84%, rossa ≥85%. La parte mangiata
+  // entra da destra come segmento rosso (var(--r)); se over > 0 la sinistra
+  // è 0% e il segmento rosso da destra copre il 100%.
   if (kind === 'save' && env) {
     const drawnPct = shownTarget > 0 ? r2(env.drawn) / shownTarget * 100 : 0;
     barColor = { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(drawnPct)];
-    if (r2(env.over) > 0) p = 100;
+    if (!bar && r2(env.over) > 0) p = 100;
   }
   // Dicitura di scostamento: le spese sforate restano rosa con «oltre
   // il budget». Per il Risparmio (modello a busta, env) dalla v0.28.1
@@ -616,7 +621,25 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
     const noteSpan = `<span class="${left < 0 ? 'over' : 'under'}">${numUp(left)}€ ${left < 0 ? overNote : 'restanti'}</span>`;
     subRow = `<div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span>${noteSpan}</div>`;
   }
-  const inner = `<div class="h"><span>${title}</span><b>${numUp(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${barColor}"></i></div>
+  let debtLabel = '';
+  if (debtPct > 0 && debtAmount > 0) {
+    if (kind === 'save' && env) {
+      const ds = r2(env.debtSave), unl = r2(env.unlabeled);
+      debtLabel = ds > 0 && unl > 0
+        ? `Debito da sforamento: ${numUp(ds)} € · non etichettate: ${numUp(unl)} € (totale ${numUp(debtAmount)} €)`
+        : ds > 0
+          ? `Debito da sforamento: ${numUp(ds)} €`
+          : `Spese non etichettate: ${numUp(unl)} €`;
+    } else {
+      debtLabel = `Debito da sforamento: ${numUp(debtAmount)} €`;
+    }
+  }
+  const fmtPct = v => +Number(v || 0).toFixed(2);
+  const isFull = p > 0 && debtPct > 0 && (p + debtPct) >= 99.99;
+  const debtSeg = debtPct > 0
+    ? `<i class="debt" style="width:${fmtPct(debtPct)}%" title="${esc(debtLabel)}" aria-label="${esc(debtLabel)}"></i>`
+    : '';
+  const inner = `<div class="h"><span>${title}</span><b>${numUp(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar${isFull ? ' full' : ''}"><i style="width:${fmtPct(p)}%;background:${barColor}"></i>${debtSeg}</div>
   ${subRow}`;
   return drill
     ? `<button class="brow" data-labeldetail="${drill}">${inner}</button>`
@@ -626,9 +649,9 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
 // v0.28: la riga «Senza etichetta» non si mostra più nella card: quelle
 // spese restano nei conti interni e scalano la busta Risparmio.
 const ndBlocks = nd => `
-  ${ndBlock('Risparmio', nd.envelope.remaining, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income, 'save', nd.envelope)}
-  ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita', nd.totals.income)}
-  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income)}`;
+  ${ndBlock('Risparmio', nd.envelope.remaining, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income, 'save', nd.envelope, nd.bars.save)}
+  ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita', nd.totals.income, 'spend', nd.envelope, nd.bars.necessita)}
+  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income, 'spend', null, nd.bars.desideri)}`;
 
 function savingsClub() {
   const months = [...new Set(store.tx.map(t => periodOf(t.date, startDay())))].sort().filter(m => m <= S.month).slice(-10);

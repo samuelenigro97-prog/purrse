@@ -655,28 +655,69 @@ export function savingsNote(saved, target) {
   return { left, state: left < 0 ? 'over' : left > 0 ? 'under' : 'exact' };
 }
 
-// Busta Risparmio (v0.28): la busta parte dall'obiettivo di risparmio
-// (splitTargets.save) e scende SOLO di tre cose: lo sforamento
-// Necessità oltre il suo obiettivo, lo sforamento Desideri oltre il
-// suo obiettivo e le spese senza etichetta per intero (sono fuori
-// budget: attingono alla busta, come se lo sforamento si pagasse coi
-// soldi messi da parte). Finché i blocchi sotto restano nei loro
-// budget la busta resta intatta, anche se il risparmio netto reale è
-// più alto: il netto reale (saved di monthLabelTotals) NON è la busta
-// e continua a vivere in Panoramica («Puoi spendere ancora») e nelle
-// statistiche. Se lo scalato supera la busta, remaining è 0 e over
-// dice di quanto si è sforato oltre.
+// Busta Risparmio ed erosione a cascata del debito (v0.28 -> v0.28.18):
+// lo sforamento complessivo D = max(0, spesoDesideri - budgetDesideri) +
+// max(0, spesoNecessita - budgetNecessita) intacca PRIMA lo spazio libero
+// della busta Necessità (debtNec = D_nec = min(D, spazioLiberoNec)), riducendo
+// il restante Necessità (necRemaining = budgetNecessita - spesoNecessita - D_nec).
+// Sul Risparmio trabocca SOLO l'eccedenza che non entra più nella Necessità
+// (debtSave = D_ris = D - D_nec), oltre alle spese non etichettate per intero
+// (regola invariata). Se lo scalato (drawn = D_ris + unlabeled) supera la busta,
+// remaining è 0 e over indica l'eccedenza oltre la busta.
 export function savingsEnvelope(totals, targets) {
   const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
   const target = r2(targets && targets.save);
-  const overNec = r2(Math.max(0, r2(totals && totals.labels && totals.labels.necessita) - r2(targets && targets.fixed)));
-  const overDes = r2(Math.max(0, r2(totals && totals.labels && totals.labels.desideri) - r2(targets && targets.fun)));
+  const fixedTarget = r2(targets && targets.fixed);
+  const funTarget = r2(targets && targets.fun);
+  const necSpent = r2(totals && totals.labels && totals.labels.necessita);
+  const desSpent = r2(totals && totals.labels && totals.labels.desideri);
+  const overNec = r2(Math.max(0, necSpent - fixedTarget));
+  const overDes = r2(Math.max(0, desSpent - funTarget));
   const unlabeled = r2(totals && totals.unlabeled);
-  const drawn = r2(overNec + overDes + unlabeled);
+  const debt = r2(overDes + overNec);
+  const necFree = r2(Math.max(0, fixedTarget - necSpent));
+  const debtNec = r2(Math.min(debt, necFree));
+  const debtSave = r2(debt - debtNec);
+  const drawn = r2(debtSave + unlabeled);
+  const necRemaining = r2(fixedTarget - necSpent - debtNec);
+  const desRemaining = r2(funTarget - desSpent);
   return {
     target, drawn, overNec, overDes, unlabeled,
+    debt, necFree, debtNec, debtSave,
+    necRemaining, desRemaining,
     remaining: r2(Math.max(0, target - drawn)),
     over: r2(Math.max(0, drawn - target)),
+  };
+}
+
+// Quote percentuali (0-100) delle barre Necessità & Desideri con segmento
+// rosso di debito ancorato a destra (v0.28.18):
+// - Necessità: da sinistra speso/budget, da destra D_nec/budget (somma <= 100).
+// - Risparmio: da sinistra rimanente/busta, da destra (unlabeled + D_ris)/busta (somma <= 100).
+// - Desideri: invariata (nessun segmento rosso a destra).
+export function ndBarMetrics(totals, targets) {
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  const env = savingsEnvelope(totals, targets);
+  const clamp = v => Math.max(0, Math.min(100, v));
+  const saveTarget = r2(targets && targets.save);
+  const fixedTarget = r2(targets && targets.fixed);
+  const funTarget = r2(targets && targets.fun);
+  const necSpent = r2(totals && totals.labels && totals.labels.necessita);
+  const desSpent = r2(totals && totals.labels && totals.labels.desideri);
+
+  const necLeftPct = fixedTarget > 0 ? clamp(necSpent / fixedTarget * 100) : 0;
+  const necDebtPct = fixedTarget > 0 && env.debtNec > 0 ? clamp(Math.min(100 - necLeftPct, env.debtNec / fixedTarget * 100)) : 0;
+
+  const saveLeftPct = saveTarget > 0 ? clamp(env.remaining / saveTarget * 100) : 0;
+  const saveDebtPct = saveTarget > 0 && env.drawn > 0 ? clamp(Math.min(100 - saveLeftPct, env.drawn / saveTarget * 100)) : 0;
+
+  const desLeftPct = funTarget > 0 ? clamp(desSpent / funTarget * 100) : 0;
+
+  return {
+    env,
+    save: { leftPct: saveLeftPct, debtPct: saveDebtPct, debtAmount: env.drawn },
+    necessita: { leftPct: necLeftPct, debtPct: necDebtPct, debtAmount: env.debtNec },
+    desideri: { leftPct: desLeftPct, debtPct: 0, debtAmount: 0 },
   };
 }
 
@@ -1116,7 +1157,8 @@ export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {
   // qui sopra resta il suo calcolo separato.
   const ndTotals = monthLabelTotals(txs, month, overrides, startDay);
   const ndTargets = splitTargets(ndTotals.income, pct);
-  const safeToSpend = Math.max(0, ndTargets.fixed - ndTotals.labels.necessita) + Math.max(0, ndTargets.fun - ndTotals.labels.desideri);
+  const ndEnv = savingsEnvelope(ndTotals, ndTargets);
+  const safeToSpend = Math.max(0, ndEnv.necRemaining) + Math.max(0, ndEnv.desRemaining);
   const dailyQuota = daysRemaining > 0 ? safeToSpend / daysRemaining : safeToSpend;
   return { month, cycleStart: range.start, cycleEnd: range.end, balance, saldo: balance, expectedIncome, entrateAttese: expectedIncome, expectedOut, usciteAttese: expectedOut, projectedVariable, spesaProiettata: projectedVariable, dailyAvg, mediaGiornaliera: dailyAvg, forecast, saldoPrevisto: forecast, cycleNet, nettoCiclo: cycleNet, safeToSpend, dailyQuota, quotaGiornaliera: dailyQuota, daysRemaining, giorniRestanti: daysRemaining };
 }

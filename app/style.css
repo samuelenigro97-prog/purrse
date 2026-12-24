@@ -172,7 +172,7 @@ h1{font-size:22px;font-weight:700;letter-spacing:-.02em;margin:4px 0 8px}
 .banklogo img{max-width:34px;max-height:34px;display:block}
 .bhero b{font-size:21px;font-weight:600;display:block;font-variant-numeric:tabular-nums}.bhero small{color:var(--m);font-size:14px}
 .mini{position:relative;width:64px;height:64px}.mini svg{transform:rotate(-90deg);width:100%;height:100%}.mini span{position:absolute;inset:0;display:grid;place-items:center;font-size:14px;font-weight:600}
-.bar{height:10px;border-radius:999px;background:var(--pl);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;border-radius:999px}
+.bar{position:relative;height:10px;border-radius:999px;background:var(--pl);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;border-radius:999px}.bar i.debt{position:absolute;top:0;right:0;background:var(--r)}.bar.full i{border-radius:0}
 .brow{padding:13px 0;border-bottom:1px solid var(--line);width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left;display:block}
 .brow:last-child{border:0}
 .brow.saveblock{border-top:1px solid var(--line)}
