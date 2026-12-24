@@ -11,7 +11,7 @@ import {
   labelSavingsRate, savingsEnvelope, ndBarMetrics, spendBarTone, savingsGoalSteps, numUp,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
-  learnRule, similarMerchantTxs, applyLearnedRules, migratePaypalRegali20261224, applyRecurringDetection,
+  similarMerchantTxs, applySimilarCategorySelection, applyLearnedRules, migratePaypalRegali20261224, applyRecurringDetection,
   subscriptions, forecastMonthEnd, categoryAverages,
   CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare, cumulativeCycleSeries,
   smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
@@ -216,6 +216,7 @@ const cat = c => CATEGORIES[c] || CATEGORIES.Altro;
 const fmtAmt = n => num(n, 2);
 const toNum = s => parseFloat(String(s ?? '').trim().replace(/\./g, '').replace(',', '.'));
 const fullDate = d => new Date(d + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+const shortDate = d => d && /^\d{4}-\d{2}-\d{2}/.test(d) ? new Date(d.slice(0, 10) + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }) : String(d || '');
 
 // Mese iniziale: l'ultimo periodo con movimenti, oppure il periodo corrente
 const latestPeriod = () => {
@@ -805,21 +806,39 @@ function migrationModal() {
   </div>`;
 }
 
+function catConfirmNoteText(selCount, total) {
+  if (selCount === 0) return 'Nessun movimento selezionato.';
+  if (selCount === total) return `Tutti selezionati (${total}/${total}): verrà salvata anche la regola per i futuri movimenti.`;
+  return `${selCount} di ${total} selezionati: nessuna regola automatica verrà creata.`;
+}
+
 function catConfirmModal() {
   const cc = S.catConfirm;
   if (!cc) return '';
-  const n = cc.ids.length;
+  const selectedSet = new Set(cc.selectedIds || []);
+  const total = cc.items.length;
+  const selCount = cc.items.filter(it => selectedSet.has(it.id)).length;
   const merch = cc.merchant ? ` ${esc(cc.merchant)}` : '';
-  const body = n === 1
-    ? `Applicare "${esc(cc.category)}" anche all'altro movimento${merch}?`
-    : `Applicare "${esc(cc.category)}" anche agli altri ${n} movimenti${merch}?`;
+  const rows = cc.items.map(it => {
+    const checked = selectedSet.has(it.id);
+    return `<label class="sim-row">
+      <input type="checkbox" class="sim-chk" data-catconfirm-toggle="${esc(it.id)}"${checked ? ' checked' : ''}>
+      <span class="sim-info">
+        <span class="sim-name">${esc(it.name)}</span>
+        <span class="sim-meta">${esc(shortDate(it.date))} · ${esc(it.category)}</span>
+      </span>
+      <span class="sim-amt${it.amount > 0 ? ' inc' : ''}">${esc(formatListAmount(it.amount))}</span>
+    </label>`;
+  }).join('');
   return `<div class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="catc-title">
-    <div class="modal-box">
-      <h3 id="catc-title">Applica agli altri movimenti?</h3>
-      <p>${body}</p>
+    <div class="modal-box modal-sim">
+      <h3 id="catc-title">Movimenti simili</h3>
+      <p class="sim-lead">Scegli a quali altri movimenti${merch} applicare "${esc(cc.category)}":</p>
+      <div class="sim-list" role="group" aria-label="Elenco movimenti simili">${rows}</div>
+      <p class="sim-note" id="catc-note">${esc(catConfirmNoteText(selCount, total))}</p>
       <div class="modal-acts">
         <button class="btn sec2" data-catconfirm="only">Solo questo</button>
-        <button class="btn" data-catconfirm="all">Applica a tutti</button>
+        <button class="btn" data-catconfirm="selected"${selCount === 0 ? ' disabled' : ''}>Applica ai selezionati</button>
       </div>
     </div>
   </div>`;
@@ -1597,14 +1616,23 @@ async function runAIClassify() {
   }
 }
 
-// Propone la conferma se esistono altri movimenti dello stesso commerciante
-// con categoria diversa: senza conferma esplicita non viene creata nessuna
-// regola e nessun altro movimento viene toccato.
+// Propone l'elenco dei movimenti simili dello stesso commerciante con categoria
+// diversa (ordinati per vicinanza di importo, tutti spuntati di default):
+// senza conferma esplicita non viene creata nessuna regola e nessun altro
+// movimento viene toccato.
 function queueCategoryConfirm(txList, t, c) {
   const others = similarMerchantTxs(txList, t, c);
   if (!others.length) { S.catConfirm = null; return; }
   const merchant = String(t.name || merchantKey(t) || '').trim();
-  S.catConfirm = { tx: t, category: c, merchant, ids: others.map(x => x.id) };
+  const items = others.map(x => ({
+    id: x.id,
+    date: x.date,
+    name: x.name || x.description || merchant || 'Movimento',
+    amount: Number(x.amount) || 0,
+    category: x.category || 'Altro',
+  }));
+  const ids = items.map(x => x.id);
+  S.catConfirm = { tx: t, category: c, merchant, items, ids, selectedIds: [...ids] };
 }
 
 // Cambio categoria manuale: si applica SOLO a questa transazione (catManual).
@@ -1617,16 +1645,23 @@ function applyCategory(tx, t, c) {
   queueCategoryConfirm(nextTx, updated, c);
 }
 
-// Conferma esplicita «Applica a tutti»: crea/aggiorna la regola per il
-// commerciante e applica la categoria agli N movimenti proposti nel dialogo.
-function confirmApplyCategoryToAll() {
+// Conferma esplicita «Applica ai selezionati»: applica la categoria SOLO ai
+// movimenti spuntati e crea/aggiorna la regola commerciante -> categoria SOLO
+// se tutti i candidati proposti sono stati selezionati.
+function confirmApplyCategorySelected() {
   const cc = S.catConfirm;
   S.catConfirm = null;
   if (!cc) { render(); return; }
-  const learned = learnRule(store.learned, cc.tx, cc.category);
-  store.learned = learned;
-  const ids = new Set(cc.ids);
-  store.tx = store.tx.map(x => ids.has(x.id) ? { ...x, category: cc.category } : x);
+  const res = applySimilarCategorySelection({
+    txs: store.tx,
+    learned: store.learned,
+    tx: cc.tx,
+    category: cc.category,
+    candidateIds: cc.ids,
+    selectedIds: cc.selectedIds,
+  });
+  if (res.ruleLearned) store.learned = res.learned;
+  if (res.appliedCount > 0) store.tx = res.tx;
   render();
 }
 
@@ -2001,7 +2036,7 @@ document.addEventListener('click', e => {
   else if (d.bankmig === 'cancel') { S.bank.confirmMigrate = false; render(); }
   else if (d.bankmig === 'confirm') { S.bank.confirmMigrate = false; syncBank({ force: true, silent: false, wipeLocalFirst: true }); }
   else if (d.catconfirm === 'only') { S.catConfirm = null; render(); }
-  else if (d.catconfirm === 'all') confirmApplyCategoryToAll();
+  else if (d.catconfirm === 'selected') confirmApplyCategorySelected();
   else if (b.id === 'bk-savetoken') { store.bankUrl = ($('#bk-url')?.value || '').trim(); store.bankToken = ($('#bk-token')?.value || '').trim(); S.bank.state = 'idle'; S.bank.msg = ''; render(); }
   else if (b.id === 'save-payer') { store.settings = { ...store.settings, salaryPayer: ($('#set-payer')?.value || '').trim() }; render(); }
   else if (b.id === 'pick') $('#file').click();
@@ -2065,7 +2100,19 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', e => {
-  if (e.target.dataset && e.target.dataset.labfor) {
+  if (e.target.dataset && e.target.dataset.catconfirmToggle && S.catConfirm) {
+    const id = e.target.dataset.catconfirmToggle;
+    const set = new Set(S.catConfirm.selectedIds || []);
+    if (e.target.checked) set.add(id); else set.delete(id);
+    S.catConfirm.selectedIds = S.catConfirm.ids.filter(x => set.has(x));
+    const selCount = S.catConfirm.selectedIds.length;
+    const total = S.catConfirm.ids.length;
+    const note = $('#catc-note');
+    if (note) note.textContent = catConfirmNoteText(selCount, total);
+    const applyBtn = $('[data-catconfirm="selected"]');
+    if (applyBtn) applyBtn.disabled = selCount === 0;
+  }
+  else if (e.target.dataset && e.target.dataset.labfor) {
     const c = e.target.dataset.labfor, v = e.target.value;
     const ov = { ...labelOverrides() };
     if (!v || v === (CATEGORY_LABELS[c] || '')) delete ov[c]; else ov[c] = v;

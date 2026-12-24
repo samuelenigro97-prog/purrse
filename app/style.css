@@ -350,3 +350,20 @@ a.btn{text-decoration:none;text-align:center}
 .health-acts{display:flex;flex-direction:column;gap:10px}
 .health-acts .btn{margin-top:0}
 .health-acts .btn:disabled{opacity:.65;cursor:wait}
+
+/* v0.28.20: dialogo movimenti simili a elenco (mobile-friendly) */
+.modal-box.modal-sim{max-width:460px;max-height:calc(100dvh - 32px);display:flex;flex-direction:column}
+.modal-sim .sim-lead{margin-bottom:12px}
+.sim-list{flex:1 1 auto;min-height:0;max-height:min(46vh,320px);overflow-y:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:14px;background:var(--bg);margin-bottom:10px}
+.sim-row{display:flex;align-items:center;gap:12px;padding:12px;min-height:56px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none}
+.sim-row:last-child{border-bottom:0}
+.sim-row:active{background:var(--pl)}
+.sim-chk{width:24px;height:24px;min-width:24px;min-height:24px;margin:0;accent-color:var(--p);flex:none;cursor:pointer}
+.sim-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sim-name{font-size:15px;font-weight:600;color:var(--t);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim-meta{font-size:13px;color:var(--m);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim-amt{font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--t);flex:none}
+.sim-amt.inc{color:var(--p)}
+.modal-sim .sim-note{font-size:13px;line-height:1.4;color:var(--m);margin-bottom:14px}
+.modal-sim .modal-acts .btn{padding:13px 12px;font-size:15px}
+.modal-sim .modal-acts .btn:disabled{opacity:.45;cursor:not-allowed}

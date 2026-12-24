@@ -905,17 +905,55 @@ export function learnRule(learned, tx, category) {
 // learnRule/applyLearnedRules) e categoria attuale diversa, escludendo il
 // movimento modificato, i trasferimenti, i movimenti gia' categorizzati a mano
 // (catManual) e gli accrediti da stipendio protetti dalla regola dura.
+// Ordinamento: importo piu' vicino a quello del movimento appena modificato
+// per primo (a parita' di distanza, data piu' recente prima).
 export function similarMerchantTxs(txs, tx, newCategory) {
   if (!Array.isArray(txs) || !tx || !newCategory) return [];
   const key = merchantKey(tx);
   if (!key) return [];
-  return txs.filter(x => {
-    if (!x || x.id === tx.id) return false;
-    if (x.catManual || isTransfer(x)) return false;
-    if (isSalaryText(x) || isEmployerCredit(x)) return false;
-    if (x.category === newCategory) return false;
-    return merchantKey(x) === key;
+  const refAmt = Number(tx.amount) || 0;
+  return txs
+    .filter(x => {
+      if (!x || x.id === tx.id) return false;
+      if (x.catManual || isTransfer(x)) return false;
+      if (isSalaryText(x) || isEmployerCredit(x)) return false;
+      if (x.category === newCategory) return false;
+      return merchantKey(x) === key;
+    })
+    .sort((a, b) => {
+      const da = Math.abs((Number(a.amount) || 0) - refAmt);
+      const db = Math.abs((Number(b.amount) || 0) - refAmt);
+      if (Math.abs(da - db) > 1e-9) return da - db;
+      return String(b.date || '').localeCompare(String(a.date || ''));
+    });
+}
+
+// Condizione per creare/aggiornare la regola appresa (commerciante -> categoria)
+// dopo il dialogo «movimenti simili»: SOLO se l'utente ha selezionato TUTTI i
+// candidati mostrati (e c'e' almeno un candidato). Con selezione parziale o
+// vuota NON si crea alcuna regola.
+export function shouldLearnSimilarRule(candidateIds, selectedIds) {
+  const cand = new Set(candidateIds || []);
+  if (!cand.size) return false;
+  const sel = new Set([...(selectedIds || [])].filter(id => cand.has(id)));
+  return sel.size === cand.size;
+}
+
+// Applica la nuova categoria ai soli movimenti spuntati nel dialogo
+// «movimenti simili» e crea/aggiorna la regola appresa SOLO se tutti i
+// candidati sono stati selezionati (funzione pura). Con selezione parziale
+// i movimenti scelti vengono marcati catManual cosi' eventuali regole
+// preesistenti non li sovrascrivono al riavvio.
+export function applySimilarCategorySelection({ txs, learned, tx, category, candidateIds, selectedIds }) {
+  const cand = new Set(candidateIds || []);
+  const sel = new Set([...(selectedIds || [])].filter(id => cand.has(id)));
+  const ruleLearned = shouldLearnSimilarRule(candidateIds, selectedIds);
+  const nextLearned = ruleLearned ? learnRule(learned, tx, category) : { ...(learned || {}) };
+  const nextTx = (txs || []).map(x => {
+    if (!x || !sel.has(x.id)) return x;
+    return ruleLearned ? { ...x, category } : { ...x, category, catManual: true };
   });
+  return { tx: nextTx, learned: nextLearned, appliedCount: sel.size, ruleLearned };
 }
 
 // Applica le regole apprese ai movimenti esistenti (al caricamento, dopo

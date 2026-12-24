@@ -1373,7 +1373,8 @@ import { similarMerchantTxs } from '../app/js/logic.js';
   const pp3 = { id: 'pp3', date: '2026-12-14', amount: -33.42, name: 'PayPal', description: 'PayPal Unieuro Modica', category: 'Shopping' };
   const otherMerch = { id: 'ot1', date: '2026-12-15', amount: -12, name: 'Conad', description: 'Conad', category: 'Alimentari e supermercati' };
   const affected = similarMerchantTxs([pp1, pp2, pp3, otherMerch], pp1, 'Regali');
-  assert.deepEqual(affected.map(x => x.id), ['pp2', 'pp3']);
+  // Ordinamento per vicinanza di importo a pp1 (-25): pp3 (-33.42, diff 8.42) prima di pp2 (-73.96, diff 48.96).
+  assert.deepEqual(affected.map(x => x.id), ['pp3', 'pp2']);
 
   // (b) Nessun altro movimento dello stesso commerciante -> lista vuota (niente dialogo).
   const lone = { id: 'ln1', date: '2026-12-16', amount: -19, name: 'Libreria Feltrinelli', description: 'Libreria Feltrinelli', category: 'Shopping' };
@@ -1391,22 +1392,22 @@ import { similarMerchantTxs } from '../app/js/logic.js';
   assert.deepEqual(similarMerchantTxs([pp1, pp2, ppManual, ppTransfer], pp1, 'Regali').map(x => x.id), ['pp2']);
 
   // Verifica nel codice di app.js: applyCategory NON chiama piu' learnRule ne'
-  // applyLearnedRules; learnRule nasce solo dal ramo «Applica a tutti».
+  // applyLearnedRules; l'apprendimento avviene solo tramite conferma esplicita.
   const appSrc02819 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
   const applyStart = appSrc02819.indexOf('function applyCategory(');
-  const confirmStart = appSrc02819.indexOf('function confirmApplyCategoryToAll(');
+  const confirmStart = appSrc02819.indexOf('function confirmApplyCategorySelected(');
   assert.ok(applyStart > 0 && confirmStart > applyStart);
   const applyBody = appSrc02819.slice(applyStart, confirmStart);
   assert.equal(applyBody.includes('learnRule('), false);
   assert.equal(applyBody.includes('applyLearnedRules('), false);
   assert.ok(applyBody.includes('queueCategoryConfirm('));
   const confirmBody = appSrc02819.slice(confirmStart, appSrc02819.indexOf('function saveTxDraft('));
-  assert.ok(confirmBody.includes('learnRule('));
-  assert.equal((appSrc02819.match(/\blearnRule\(/g) || []).length, 1);
+  assert.ok(confirmBody.includes('applySimilarCategorySelection('));
+  assert.equal((appSrc02819.match(/\blearnRule\(/g) || []).length, 0);
   assert.ok(appSrc02819.includes('data-catconfirm="only">Solo questo</button>'));
-  assert.ok(appSrc02819.includes('data-catconfirm="all">Applica a tutti</button>'));
+  assert.ok(appSrc02819.includes('data-catconfirm="selected"'));
   const swSrc02819 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc02819.includes("const V = 'v55'"));
+  assert.match(swSrc02819, /const V = 'v\d+'/);
 }
 console.log("ok no-auto-category-rules-02819");
 
@@ -1490,3 +1491,90 @@ import { migratePaypalRegali20261224 } from '../app/js/logic.js';
   assert.ok(migPos > 0 && lrPos > migPos);
 }
 console.log("ok paypal-regali-migration-20261224");
+
+// v0.28.20 Parte 2: dialogo «movimenti simili» a elenco con ordinamento per
+// vicinanza di importo e creazione regola SOLO quando tutti sono selezionati.
+import { shouldLearnSimilarRule, applySimilarCategorySelection } from '../app/js/logic.js';
+{
+  const ref = { id: 'p0', date: '2026-12-22', amount: -25.00, name: 'PayPal', description: 'PayPal', category: 'Regali' };
+  const cFar = { id: 'p1', date: '2026-12-12', amount: -128.00, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cMid = { id: 'p2', date: '2026-12-14', amount: -73.96, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cNear = { id: 'p3', date: '2026-12-16', amount: -26.50, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cClose = { id: 'p4', date: '2026-12-18', amount: -13.98, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cTieOld = { id: 'p5', date: '2026-12-01', amount: -23.50, name: 'PayPal', description: 'PayPal', category: 'Shopping' }; // diff 1.50 come p3, ma piu' vecchio
+  const allTxs = [ref, cFar, cMid, cTieOld, cNear, cClose];
+
+  const cands = similarMerchantTxs(allTxs, ref, 'Regali');
+  // Distanze da -25.00: p3 (1.50, 2026-12-16), p5 (1.50, 2026-12-01), p4 (11.02), p2 (48.96), p1 (103.00).
+  assert.deepEqual(cands.map(x => x.id), ['p3', 'p5', 'p4', 'p2', 'p1']);
+
+  // Condizione di creazione regola: tutti selezionati -> true; parziale/vuoto/duplicati -> false.
+  const candIds = ['p3', 'p4', 'p2'];
+  assert.equal(shouldLearnSimilarRule(candIds, ['p3', 'p4', 'p2']), true);
+  assert.equal(shouldLearnSimilarRule(candIds, ['p3', 'p4']), false);
+  assert.equal(shouldLearnSimilarRule(candIds, ['p3', 'p3', 'p3']), false);
+  assert.equal(shouldLearnSimilarRule(candIds, []), false);
+  assert.equal(shouldLearnSimilarRule([], []), false);
+
+  // Applicazione con TUTTI selezionati -> categoria applicata a tutti + regola creata.
+  const baseTxs = [ref, cNear, cClose, cMid];
+  const full = applySimilarCategorySelection({
+    txs: baseTxs,
+    learned: { conad: 'Alimentari e supermercati' },
+    tx: ref,
+    category: 'Regali',
+    candidateIds: ['p3', 'p4', 'p2'],
+    selectedIds: ['p3', 'p4', 'p2'],
+  });
+  assert.equal(full.ruleLearned, true);
+  assert.equal(full.appliedCount, 3);
+  assert.equal(full.learned.paypal, 'Regali');
+  assert.equal(full.learned.conad, 'Alimentari e supermercati');
+  assert.deepEqual(full.tx.filter(x => x.id !== 'p0').map(x => x.category), ['Regali', 'Regali', 'Regali']);
+
+  // Applicazione con selezione PARZIALE -> solo gli spuntati cambiano (catManual: true), NESSUNA regola creata.
+  const partial = applySimilarCategorySelection({
+    txs: baseTxs,
+    learned: { conad: 'Alimentari e supermercati' },
+    tx: ref,
+    category: 'Regali',
+    candidateIds: ['p3', 'p4', 'p2'],
+    selectedIds: ['p3', 'p4'],
+  });
+  assert.equal(partial.ruleLearned, false);
+  assert.equal(partial.appliedCount, 2);
+  assert.equal('paypal' in partial.learned, false);
+  assert.equal(partial.learned.conad, 'Alimentari e supermercati');
+  const pById = Object.fromEntries(partial.tx.map(x => [x.id, x]));
+  assert.equal(pById.p3.category, 'Regali');
+  assert.equal(pById.p3.catManual, true);
+  assert.equal(pById.p4.category, 'Regali');
+  assert.equal(pById.p4.catManual, true);
+  assert.equal(pById.p2.category, 'Shopping');
+  assert.equal(pById.p2.catManual, undefined);
+
+  // Selezione vuota -> nessuna modifica, nessuna regola.
+  const none = applySimilarCategorySelection({
+    txs: baseTxs,
+    learned: {},
+    tx: ref,
+    category: 'Regali',
+    candidateIds: ['p3', 'p4', 'p2'],
+    selectedIds: [],
+  });
+  assert.equal(none.ruleLearned, false);
+  assert.equal(none.appliedCount, 0);
+  assert.deepEqual(none.learned, {});
+
+  // Controllo UI dialogo, CSS mobile e Service Worker v56.
+  const appSrc02820 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc02820.includes('data-catconfirm-toggle='));
+  assert.ok(appSrc02820.includes('data-catconfirm="only">Solo questo</button>'));
+  assert.ok(appSrc02820.includes('>Applica ai selezionati</button>'));
+  const cssSrc02820 = readFileSync(new URL('../app/style.css', import.meta.url), 'utf8');
+  assert.ok(cssSrc02820.includes('.sim-list{') && cssSrc02820.includes('overflow-y:auto'));
+  assert.ok(cssSrc02820.includes('.sim-chk{width:24px;height:24px'));
+  const swSrc02820 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+  assert.ok(swSrc02820.includes("const V = 'v56'"));
+}
+console.log("ok similar-picker-02820");
