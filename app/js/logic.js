@@ -2,7 +2,7 @@
 // divisione movimenti, stato budget, andamenti e confronti tra mesi, export.
 // Usata da app.js e coperta da tests/test.mjs.
 
-import { labelForCategory, merchantKey, isSalaryText, isFitnessText } from './categorize.js';
+import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText } from './categorize.js';
 
 export const isTransfer = t => t && t.type === 'transfer';
 
@@ -655,28 +655,69 @@ export function savingsNote(saved, target) {
   return { left, state: left < 0 ? 'over' : left > 0 ? 'under' : 'exact' };
 }
 
-// Busta Risparmio (v0.28): la busta parte dall'obiettivo di risparmio
-// (splitTargets.save) e scende SOLO di tre cose: lo sforamento
-// Necessità oltre il suo obiettivo, lo sforamento Desideri oltre il
-// suo obiettivo e le spese senza etichetta per intero (sono fuori
-// budget: attingono alla busta, come se lo sforamento si pagasse coi
-// soldi messi da parte). Finché i blocchi sotto restano nei loro
-// budget la busta resta intatta, anche se il risparmio netto reale è
-// più alto: il netto reale (saved di monthLabelTotals) NON è la busta
-// e continua a vivere in Panoramica («Puoi spendere ancora») e nelle
-// statistiche. Se lo scalato supera la busta, remaining è 0 e over
-// dice di quanto si è sforato oltre.
+// Busta Risparmio ed erosione a cascata del debito (v0.28 -> v0.28.18):
+// lo sforamento complessivo D = max(0, spesoDesideri - budgetDesideri) +
+// max(0, spesoNecessita - budgetNecessita) intacca PRIMA lo spazio libero
+// della busta Necessità (debtNec = D_nec = min(D, spazioLiberoNec)), riducendo
+// il restante Necessità (necRemaining = budgetNecessita - spesoNecessita - D_nec).
+// Sul Risparmio trabocca SOLO l'eccedenza che non entra più nella Necessità
+// (debtSave = D_ris = D - D_nec), oltre alle spese non etichettate per intero
+// (regola invariata). Se lo scalato (drawn = D_ris + unlabeled) supera la busta,
+// remaining è 0 e over indica l'eccedenza oltre la busta.
 export function savingsEnvelope(totals, targets) {
   const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
   const target = r2(targets && targets.save);
-  const overNec = r2(Math.max(0, r2(totals && totals.labels && totals.labels.necessita) - r2(targets && targets.fixed)));
-  const overDes = r2(Math.max(0, r2(totals && totals.labels && totals.labels.desideri) - r2(targets && targets.fun)));
+  const fixedTarget = r2(targets && targets.fixed);
+  const funTarget = r2(targets && targets.fun);
+  const necSpent = r2(totals && totals.labels && totals.labels.necessita);
+  const desSpent = r2(totals && totals.labels && totals.labels.desideri);
+  const overNec = r2(Math.max(0, necSpent - fixedTarget));
+  const overDes = r2(Math.max(0, desSpent - funTarget));
   const unlabeled = r2(totals && totals.unlabeled);
-  const drawn = r2(overNec + overDes + unlabeled);
+  const debt = r2(overDes + overNec);
+  const necFree = r2(Math.max(0, fixedTarget - necSpent));
+  const debtNec = r2(Math.min(debt, necFree));
+  const debtSave = r2(debt - debtNec);
+  const drawn = r2(debtSave + unlabeled);
+  const necRemaining = r2(fixedTarget - necSpent - debtNec);
+  const desRemaining = r2(funTarget - desSpent);
   return {
     target, drawn, overNec, overDes, unlabeled,
+    debt, necFree, debtNec, debtSave,
+    necRemaining, desRemaining,
     remaining: r2(Math.max(0, target - drawn)),
     over: r2(Math.max(0, drawn - target)),
+  };
+}
+
+// Quote percentuali (0-100) delle barre Necessità & Desideri con segmento
+// rosso di debito ancorato a destra (v0.28.18):
+// - Necessità: da sinistra speso/budget, da destra D_nec/budget (somma <= 100).
+// - Risparmio: da sinistra rimanente/busta, da destra (unlabeled + D_ris)/busta (somma <= 100).
+// - Desideri: invariata (nessun segmento rosso a destra).
+export function ndBarMetrics(totals, targets) {
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  const env = savingsEnvelope(totals, targets);
+  const clamp = v => Math.max(0, Math.min(100, v));
+  const saveTarget = r2(targets && targets.save);
+  const fixedTarget = r2(targets && targets.fixed);
+  const funTarget = r2(targets && targets.fun);
+  const necSpent = r2(totals && totals.labels && totals.labels.necessita);
+  const desSpent = r2(totals && totals.labels && totals.labels.desideri);
+
+  const necLeftPct = fixedTarget > 0 ? clamp(necSpent / fixedTarget * 100) : 0;
+  const necDebtPct = fixedTarget > 0 && env.debtNec > 0 ? clamp(Math.min(100 - necLeftPct, env.debtNec / fixedTarget * 100)) : 0;
+
+  const saveLeftPct = saveTarget > 0 ? clamp(env.remaining / saveTarget * 100) : 0;
+  const saveDebtPct = saveTarget > 0 && env.drawn > 0 ? clamp(Math.min(100 - saveLeftPct, env.drawn / saveTarget * 100)) : 0;
+
+  const desLeftPct = funTarget > 0 ? clamp(desSpent / funTarget * 100) : 0;
+
+  return {
+    env,
+    save: { leftPct: saveLeftPct, debtPct: saveDebtPct, debtAmount: env.drawn },
+    necessita: { leftPct: necLeftPct, debtPct: necDebtPct, debtAmount: env.debtNec },
+    desideri: { leftPct: desLeftPct, debtPct: 0, debtAmount: 0 },
   };
 }
 
@@ -859,6 +900,62 @@ export function learnRule(learned, tx, category) {
   return out;
 }
 
+// Altri movimenti che verrebbero toccati applicando una regola per `tx` ->
+// `newCategory`: stessa chiave commerciante (merchantKey, la stessa usata da
+// learnRule/applyLearnedRules) e categoria attuale diversa, escludendo il
+// movimento modificato, i trasferimenti, i movimenti gia' categorizzati a mano
+// (catManual) e gli accrediti da stipendio protetti dalla regola dura.
+// Ordinamento: importo piu' vicino a quello del movimento appena modificato
+// per primo (a parita' di distanza, data piu' recente prima).
+export function similarMerchantTxs(txs, tx, newCategory) {
+  if (!Array.isArray(txs) || !tx || !newCategory) return [];
+  const key = merchantKey(tx);
+  if (!key) return [];
+  const refAmt = Number(tx.amount) || 0;
+  return txs
+    .filter(x => {
+      if (!x || x.id === tx.id) return false;
+      if (x.catManual || isTransfer(x)) return false;
+      if (isSalaryText(x) || isEmployerCredit(x)) return false;
+      if (x.category === newCategory) return false;
+      return merchantKey(x) === key;
+    })
+    .sort((a, b) => {
+      const da = Math.abs((Number(a.amount) || 0) - refAmt);
+      const db = Math.abs((Number(b.amount) || 0) - refAmt);
+      if (Math.abs(da - db) > 1e-9) return da - db;
+      return String(b.date || '').localeCompare(String(a.date || ''));
+    });
+}
+
+// Condizione per creare/aggiornare la regola appresa (commerciante -> categoria)
+// dopo il dialogo «movimenti simili»: SOLO se l'utente ha selezionato TUTTI i
+// candidati mostrati (e c'e' almeno un candidato). Con selezione parziale o
+// vuota NON si crea alcuna regola.
+export function shouldLearnSimilarRule(candidateIds, selectedIds) {
+  const cand = new Set(candidateIds || []);
+  if (!cand.size) return false;
+  const sel = new Set([...(selectedIds || [])].filter(id => cand.has(id)));
+  return sel.size === cand.size;
+}
+
+// Applica la nuova categoria ai soli movimenti spuntati nel dialogo
+// «movimenti simili» e crea/aggiorna la regola appresa SOLO se tutti i
+// candidati sono stati selezionati (funzione pura). Con selezione parziale
+// i movimenti scelti vengono marcati catManual cosi' eventuali regole
+// preesistenti non li sovrascrivono al riavvio.
+export function applySimilarCategorySelection({ txs, learned, tx, category, candidateIds, selectedIds }) {
+  const cand = new Set(candidateIds || []);
+  const sel = new Set([...(selectedIds || [])].filter(id => cand.has(id)));
+  const ruleLearned = shouldLearnSimilarRule(candidateIds, selectedIds);
+  const nextLearned = ruleLearned ? learnRule(learned, tx, category) : { ...(learned || {}) };
+  const nextTx = (txs || []).map(x => {
+    if (!x || !sel.has(x.id)) return x;
+    return ruleLearned ? { ...x, category } : { ...x, category, catManual: true };
+  });
+  return { tx: nextTx, learned: nextLearned, appliedCount: sel.size, ruleLearned };
+}
+
 // Applica le regole apprese ai movimenti esistenti (al caricamento, dopo
 // import/sync e quando nasce una regola nuova). Mai ai trasferimenti e mai
 // ai movimenti con categoria scelta a mano: catManual vince sempre.
@@ -891,6 +988,56 @@ export function applyLearnedRules(txs, learned) {
     return t;
   });
   return { tx, changed };
+}
+
+function isMerchantKeyFor(key, target) {
+  const k = String(key || '').trim().toLowerCase();
+  return k === target || k.startsWith(target + ' ');
+}
+
+// Migrazione UNA TANTUM (24/12/2026): riparazione PayPal Regali -> Shopping
+// e rimozione delle due regole apprese PayPal -> Regali e Unieuro -> Regali.
+// - Protetta dal flag `store.fixPaypalRegali20261224`: se gia' presente non fa
+//   nulla; al termine del giro imposta sempre il flag con qualsiasi esito.
+// - Ogni uscita PayPal attualmente in 'Regali' passa a 'Shopping' con
+//   catManual: true, CON ECCEZIONE ASSOLUTA della transazione da -128,00 EUR
+//   del 2026-12-22 (che resta 'Regali').
+// - Cancella da `learned` solo le regole che puntano a 'Regali' per la chiave
+//   esercente PayPal o Unieuro; non tocca nessun'altra regola ne' alcuna
+//   transazione Unieuro.
+export function migratePaypalRegali20261224(st) {
+  if (!st || st.fixPaypalRegali20261224) return { ran: false, txFixed: 0, rulesRemoved: 0 };
+  let txFixed = 0;
+  const curTx = Array.isArray(st.tx) ? st.tx : [];
+  const nextTx = curTx.map(t => {
+    if (!t || isTransfer(t)) return t;
+    const amt = Number(t.amount) || 0;
+    if (amt >= 0) return t;
+    if (t.category !== 'Regali') return t;
+    const key = merchantKey(t);
+    if (!isMerchantKeyFor(key, 'paypal')) return t;
+    const date = String(t.date || '').slice(0, 10);
+    if (date === '2026-12-22' && Math.round(amt * 100) === -12800) return t;
+    txFixed++;
+    return { ...t, category: 'Shopping', catManual: true };
+  });
+  if (txFixed > 0) st.tx = nextTx;
+
+  let rulesRemoved = 0;
+  const curLearned = (st.learned && typeof st.learned === 'object') ? st.learned : {};
+  const nextLearned = {};
+  for (const [k, cat] of Object.entries(curLearned)) {
+    const nk = merchantKey(k);
+    if (cat === 'Regali' && (isMerchantKeyFor(nk, 'paypal') || isMerchantKeyFor(nk, 'unieuro'))) {
+      rulesRemoved++;
+      continue;
+    }
+    nextLearned[k] = cat;
+  }
+  if (rulesRemoved > 0) st.learned = nextLearned;
+
+  st.fixPaypalRegali20261224 = true;
+  return { ran: true, txFixed, rulesRemoved };
 }
 
 // Famiglia di intervallo tra due addebiti consecutivi: 'W' settimanale
@@ -1116,7 +1263,8 @@ export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {
   // qui sopra resta il suo calcolo separato.
   const ndTotals = monthLabelTotals(txs, month, overrides, startDay);
   const ndTargets = splitTargets(ndTotals.income, pct);
-  const safeToSpend = Math.max(0, ndTargets.fixed - ndTotals.labels.necessita) + Math.max(0, ndTargets.fun - ndTotals.labels.desideri);
+  const ndEnv = savingsEnvelope(ndTotals, ndTargets);
+  const safeToSpend = Math.max(0, ndEnv.necRemaining) + Math.max(0, ndEnv.desRemaining);
   const dailyQuota = daysRemaining > 0 ? safeToSpend / daysRemaining : safeToSpend;
   return { month, cycleStart: range.start, cycleEnd: range.end, balance, saldo: balance, expectedIncome, entrateAttese: expectedIncome, expectedOut, usciteAttese: expectedOut, projectedVariable, spesaProiettata: projectedVariable, dailyAvg, mediaGiornaliera: dailyAvg, forecast, saldoPrevisto: forecast, cycleNet, nettoCiclo: cycleNet, safeToSpend, dailyQuota, quotaGiornaliera: dailyQuota, daysRemaining, giorniRestanti: daysRemaining };
 }
@@ -1244,4 +1392,23 @@ export function normalizeSavedFilters(list) {
   return list
     .filter(x => x && typeof x.name === 'string' && x.name.trim())
     .map(x => ({ id: String(x.id || x.name), name: x.name.trim(), filter: deserializeFilter(x.filter || x.params || x) }));
+}
+
+// Macro-sezione N&D di una categoria per la UI (Dettaglio e selettore categorie).
+// Riusa direttamente labelForCategory + migrateLabelOverrides + LABEL_NAMES senza
+// duplicare la mappa CATEGORY_LABELS né alterare la logica N&D esistente.
+export function catSection(category, overrides = {}) {
+  const c = String(category || '').trim();
+  if (!c || c === 'uncategorized') return { key: null, label: 'Da assegnare' };
+  const key = labelForCategory(c, migrateLabelOverrides(overrides));
+  if (key && LABEL_NAMES[key]) return { key, label: LABEL_NAMES[key] };
+  if (CATEGORIES[c]?.group === 'Entrate') return { key: 'entrate', label: 'Entrate' };
+  return { key: null, label: 'Da assegnare' };
+}
+
+// Gate schermata di blocco connessione al Mac: attivo SOLO su host Tailscale (*.ts.net).
+// Su github.io, localhost, 127.0.0.1 o qualsiasi altro host non si attiva mai.
+export function shouldEnableHealthGate(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return h.endsWith('.ts.net') && h.length > '.ts.net'.length;
 }

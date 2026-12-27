@@ -873,14 +873,18 @@ assert.equal(real28.env.target, 353.73);
 assert.equal(real28.env.drawn, 0);
 assert.equal(real28.env.remaining, 353.73); // = header «risparmiati finora»
 assert.equal(real28.env.over, 0);
-// Sforamento Desideri di 100 → la busta scende di 100.
+// Sforamento Desideri di 100 con Necessità a 0/500 → dalla v0.28.18 il debito
+// entra prima nella Necessità (D_nec=100, D_ris=0), il Risparmio resta intatto.
 const over28 = envOf28([
   { id: 'o1', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
   { id: 'o2', date: '2026-12-12', amount: -400, name: 'Svago', category: 'Tempo libero' }, // obiettivo Des 300
 ]);
 assert.equal(over28.env.overDes, 100);
-assert.equal(over28.env.drawn, 100);
-assert.equal(over28.env.remaining, 100); // obiettivo busta 200 − 100
+assert.equal(over28.env.debtNec, 100);
+assert.equal(over28.env.debtSave, 0);
+assert.equal(over28.env.drawn, 0);
+assert.equal(over28.env.remaining, 200); // busta intatta: debito assorbito da Necessità
+assert.equal(over28.env.necRemaining, 400); // 500 - 0 - 100
 // Senza etichetta 50 → attinge alla busta per intero.
 const unl28 = envOf28([
   { id: 'u1', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
@@ -984,13 +988,13 @@ const SP_REAL = [
 const fcSpend = forecastMonthEnd(SP_REAL, [], '2026-12-20', [], {}, 10, {});
 assert.equal(Math.round(fcSpend.safeToSpend * 100), 111585); // 659,18 (884,33-225,15) + 456,67 (530,60-73,93), come in app
 assert.equal(Math.round(fcSpend.dailyQuota * 100), Math.round(1115.85 / 20 * 100)); // quota giornaliera sui giorni restanti
-// Un bucket sforato contribuisce 0, mai un negativo.
+// Un bucket sforato contribuisce 0, ma il suo sforamento riduce Necessità a cascata (v0.28.18).
 const fcOver2 = forecastMonthEnd([
   { id: 'p5', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
   { id: 'p6', date: '2026-12-12', amount: -400, name: 'Svago', category: 'Tempo libero' },
   { id: 'p7', date: '2026-12-13', amount: -100, name: 'Spesa', category: 'Alimentari e supermercati' },
 ], [], '2026-12-20', [], {}, 10, {});
-assert.equal(Math.round(fcOver2.safeToSpend * 100), 40000); // Desideri 400 > obiettivo 300 -> 0; Necessità 500-100 = 400
+assert.equal(Math.round(fcOver2.safeToSpend * 100), 30000); // Desideri 400 > 300 (D=100 -> D_nec=100); Necessità 500-100-100 = 300 + Des 0
 console.log('ok spendable-0282');
 
 // v0.28.2: regola dura stipendio (dati generici) — vince su regole
@@ -1199,3 +1203,378 @@ assert.ok(bankSrvSrc.includes('_FETCH_LOCK.acquire(blocking=False)'));
 assert.ok(bankSrvSrc.includes('"cached": True'));
 assert.ok(bankSrvSrc.includes('_FETCH_LOCK.release()'));
 console.log("ok bank-sync-timeout-02816");
+
+// v0.28.17: Modifica A — sezione N&D visibile per ogni categoria (riusa mappa esistente)
+// e Modifica B — gate schermata di blocco connessione al Mac attivo solo su *.ts.net.
+import { catSection, shouldEnableHealthGate } from '../app/js/logic.js';
+assert.deepEqual(catSection('Casa'), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Alimentari e supermercati'), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Shopping'), { key: 'desideri', label: 'Desideri' });
+assert.deepEqual(catSection('Ristoranti e bar'), { key: 'desideri', label: 'Desideri' });
+assert.deepEqual(catSection('Stipendio'), { key: 'entrate', label: 'Entrate' });
+assert.deepEqual(catSection('Altro'), { key: null, label: 'Da assegnare' });
+assert.deepEqual(catSection('uncategorized'), { key: null, label: 'Da assegnare' });
+assert.deepEqual(catSection(''), { key: null, label: 'Da assegnare' });
+assert.deepEqual(catSection('Shopping', { Shopping: 'necessita' }), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Casa', { Casa: 'obblighi' }), { key: 'necessita', label: 'Necessità' });
+assert.deepEqual(catSection('Shopping', { Shopping: '' }), { key: null, label: 'Da assegnare' });
+assert.equal(shouldEnableHealthGate('mio-mac.tail12345.ts.net'), true);
+assert.equal(shouldEnableHealthGate('MIO-MAC.tail12345.ts.net'), true);
+assert.equal(shouldEnableHealthGate('esempio.github.io'), false);
+assert.equal(shouldEnableHealthGate('127.0.0.1'), false);
+assert.equal(shouldEnableHealthGate('localhost'), false);
+assert.equal(shouldEnableHealthGate(''), false);
+assert.equal(shouldEnableHealthGate('.ts.net'), false);
+assert.equal(shouldEnableHealthGate('foo.ts.net.evil.com'), false);
+const appSrc02817 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+assert.ok(appSrc02817.includes('<span class="kl">Sezione</span>'));
+assert.ok(appSrc02817.includes('catSection(c, ov)'));
+assert.ok(appSrc02817.includes('const HEALTH_TIMEOUT_MS = 6000;'));
+assert.ok(appSrc02817.includes('shouldEnableHealthGate(location.hostname)'));
+assert.ok(appSrc02817.includes('Connessione al Mac assente'));
+assert.ok(appSrc02817.includes('href="tailscale://" target="_self"'));
+assert.ok(appSrc02817.includes('id="mac-health-retry"'));
+const swSrc02817 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+assert.match(swSrc02817, /const V = 'v\d+'/);
+console.log("ok nd-section-and-health-gate-02817");
+
+// v0.28.18: erosione a cascata del debito su Necessità & Desideri
+// (prima Necessità, Risparmio per ultimo; barre + numeri coerenti).
+import { ndBarMetrics } from '../app/js/logic.js';
+// (1) Desideri 943/690 (D=253), Necessità spesa 200 su budget 1000 ->
+// D_nec=253, D_ris=0: rosso Necessità 25,3%, Risparmio intatto (rosso solo
+// da eventuali non etichettate), restante Necessità 547.
+{
+  const totals1 = { labels: { necessita: 200, desideri: 943 }, unlabeled: 0 };
+  const targets1 = { save: 460, fixed: 1000, fun: 690 };
+  const m1 = ndBarMetrics(totals1, targets1);
+  assert.equal(m1.env.debt, 253);
+  assert.equal(m1.env.necFree, 800);
+  assert.equal(m1.env.debtNec, 253);
+  assert.equal(m1.env.debtSave, 0);
+  assert.equal(m1.env.necRemaining, 547);
+  assert.equal(m1.env.desRemaining, -253);
+  assert.equal(m1.env.drawn, 0);
+  assert.equal(m1.env.remaining, 460);
+  assert.equal(m1.necessita.leftPct, 20);
+  assert.equal(Math.round(m1.necessita.debtPct * 10), 253); // 25,3%
+  assert.ok(m1.necessita.leftPct + m1.necessita.debtPct <= 100);
+  assert.equal(m1.save.leftPct, 100);
+  assert.equal(m1.save.debtPct, 0);
+  assert.equal(m1.desideri.debtPct, 0);
+  // Con non etichettate = 46: Risparmio ha rosso SOLO da non etichettate (10%).
+  const m1u = ndBarMetrics({ ...totals1, unlabeled: 46 }, targets1);
+  assert.equal(m1u.env.debtNec, 253);
+  assert.equal(m1u.env.debtSave, 0);
+  assert.equal(m1u.env.drawn, 46);
+  assert.equal(m1u.env.remaining, 414);
+  assert.equal(m1u.save.leftPct, 90);
+  assert.equal(m1u.save.debtPct, 10);
+}
+// (2) Stesso D=253, Necessità spesa 950 su 1000 -> spazioLibero 50:
+// D_nec=50, D_ris=203: barra Necessità piena (95% + 5%), Risparmio cala
+// di 203 (+ non etichettate).
+{
+  const totals2 = { labels: { necessita: 950, desideri: 943 }, unlabeled: 0 };
+  const targets2 = { save: 460, fixed: 1000, fun: 690 };
+  const m2 = ndBarMetrics(totals2, targets2);
+  assert.equal(m2.env.debt, 253);
+  assert.equal(m2.env.necFree, 50);
+  assert.equal(m2.env.debtNec, 50);
+  assert.equal(m2.env.debtSave, 203);
+  assert.equal(m2.env.necRemaining, 0);
+  assert.equal(m2.env.drawn, 203);
+  assert.equal(m2.env.remaining, 257);
+  assert.equal(m2.necessita.leftPct, 95);
+  assert.equal(m2.necessita.debtPct, 5);
+  assert.equal(m2.necessita.leftPct + m2.necessita.debtPct, 100);
+  assert.equal(Math.round((m2.save.leftPct + m2.save.debtPct) * 100), 10000);
+  assert.equal(Math.round(m2.save.debtPct * 100), Math.round(203 / 460 * 10000));
+  // Con non etichettate = 50: Risparmio cala di 203 + 50 = 253.
+  const m2u = ndBarMetrics({ ...totals2, unlabeled: 50 }, targets2);
+  assert.equal(m2u.env.drawn, 253);
+  assert.equal(m2u.env.remaining, 207);
+}
+// (3) D=0 -> nessun rosso su Necessità; Risparmio cala solo delle non etichettate.
+{
+  const m3 = ndBarMetrics(
+    { labels: { necessita: 300, desideri: 200 }, unlabeled: 40 },
+    { save: 400, fixed: 1000, fun: 600 }
+  );
+  assert.equal(m3.env.debt, 0);
+  assert.equal(m3.env.debtNec, 0);
+  assert.equal(m3.env.debtSave, 0);
+  assert.equal(m3.necessita.debtPct, 0);
+  assert.equal(m3.env.necRemaining, 700);
+  assert.equal(m3.env.drawn, 40);
+  assert.equal(m3.env.remaining, 360);
+  assert.equal(m3.save.leftPct, 90);
+  assert.equal(m3.save.debtPct, 10);
+  // Con 0 non etichettate: nessun rosso neanche sul Risparmio.
+  const m3clean = ndBarMetrics(
+    { labels: { necessita: 300, desideri: 200 }, unlabeled: 0 },
+    { save: 400, fixed: 1000, fun: 600 }
+  );
+  assert.equal(m3clean.save.debtPct, 0);
+  assert.equal(m3clean.save.leftPct, 100);
+}
+// (4) Sforo della Necessità stessa (spesa 1100/1000, Desideri in budget):
+// D=100, spazioLibero 0 -> D_nec=0, D_ris=100.
+{
+  const m4 = ndBarMetrics(
+    { labels: { necessita: 1100, desideri: 200 }, unlabeled: 0 },
+    { save: 400, fixed: 1000, fun: 600 }
+  );
+  assert.equal(m4.env.debt, 100);
+  assert.equal(m4.env.necFree, 0);
+  assert.equal(m4.env.debtNec, 0);
+  assert.equal(m4.env.debtSave, 100);
+  assert.equal(m4.env.necRemaining, -100);
+  assert.equal(m4.env.desRemaining, 400);
+  assert.equal(m4.env.drawn, 100);
+  assert.equal(m4.env.remaining, 300);
+  assert.equal(m4.necessita.leftPct, 100);
+  assert.equal(m4.necessita.debtPct, 0);
+  assert.equal(m4.save.leftPct, 75);
+  assert.equal(m4.save.debtPct, 25);
+}
+// Coerenza «Puoi spendere ancora» con la cascata in forecastMonthEnd:
+// entrate 2000 (50/30/20 -> Nec 1000, Des 600, Ris 400); Des 850 (D=250), Nec 200 ->
+// D_nec=250, D_ris=0, restante Nec = 550, safeToSpend = 550.
+{
+  const fcCasc = forecastMonthEnd([
+    { id: 'c1', date: '2026-12-10', amount: 2000, name: 'Entrate', category: 'Altre entrate' },
+    { id: 'c2', date: '2026-12-12', amount: -200, name: 'Spesa', category: 'Alimentari e supermercati' },
+    { id: 'c3', date: '2026-12-13', amount: -850, name: 'Svago', category: 'Tempo libero' },
+  ], [], '2026-12-20', [], {}, 10, {});
+  assert.equal(Math.round(fcCasc.safeToSpend * 100), 55000);
+}
+// Verifica markup barre, CSS segmento rosso a destra e service worker v54.
+const appSrc02818 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+assert.ok(appSrc02818.includes('ndBarMetrics(totals, targets)'));
+assert.ok(appSrc02818.includes('class="debt"'));
+assert.ok(appSrc02818.includes('Debito da sforamento:'));
+assert.ok(appSrc02818.includes('title="${esc(debtLabel)}" aria-label="${esc(debtLabel)}"'));
+const cssSrc02818 = readFileSync(new URL('../app/style.css', import.meta.url), 'utf8');
+assert.ok(cssSrc02818.includes('.bar i.debt{position:absolute;top:0;right:0;background:var(--r)}'));
+const swSrc02818 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+assert.match(swSrc02818, /const V = 'v\d+'/);
+console.log("ok nd-debito-cascata-02818");
+
+// v0.28.19: mai piu' apprendimento automatico al cambio categoria manuale —
+// si propone conferma esplicita solo se esistono altri movimenti dello stesso
+// commerciante con categoria diversa.
+import { similarMerchantTxs } from '../app/js/logic.js';
+{
+  // (a) Tre movimenti PayPal con categorie diverse, cambio uno in Regali ->
+  // interessati = gli altri due (es. Prozis e Unieuro Modica pagati via PayPal).
+  const pp1 = { id: 'pp1', date: '2026-12-10', amount: -25, name: 'PayPal', description: 'PayPal Regalo', category: 'Altro' };
+  const pp2 = { id: 'pp2', date: '2026-12-12', amount: -73.96, name: 'PayPal', description: 'PayPal Prozis', category: 'Alimentari e supermercati' };
+  const pp3 = { id: 'pp3', date: '2026-12-14', amount: -33.42, name: 'PayPal', description: 'PayPal Unieuro Modica', category: 'Shopping' };
+  const otherMerch = { id: 'ot1', date: '2026-12-15', amount: -12, name: 'Conad', description: 'Conad', category: 'Alimentari e supermercati' };
+  const affected = similarMerchantTxs([pp1, pp2, pp3, otherMerch], pp1, 'Regali');
+  // Ordinamento per vicinanza di importo a pp1 (-25): pp3 (-33.42, diff 8.42) prima di pp2 (-73.96, diff 48.96).
+  assert.deepEqual(affected.map(x => x.id), ['pp3', 'pp2']);
+
+  // (b) Nessun altro movimento dello stesso commerciante -> lista vuota (niente dialogo).
+  const lone = { id: 'ln1', date: '2026-12-16', amount: -19, name: 'Libreria Feltrinelli', description: 'Libreria Feltrinelli', category: 'Shopping' };
+  assert.deepEqual(similarMerchantTxs([pp1, pp2, lone], lone, 'Regali'), []);
+
+  // (c) Movimenti dello stesso commerciante gia' con la stessa nuova categoria -> non conteggiati.
+  const ppAlready = { id: 'pp4', date: '2026-12-17', amount: -15, name: 'PayPal', description: 'PayPal Regalo 2', category: 'Regali' };
+  const affectedWithSame = similarMerchantTxs([pp1, pp2, ppAlready], pp1, 'Regali');
+  assert.deepEqual(affectedWithSame.map(x => x.id), ['pp2']);
+  assert.deepEqual(similarMerchantTxs([pp1, ppAlready], pp1, 'Regali'), []);
+
+  // Movimenti gia' manuali (catManual) e trasferimenti non vengono mai inclusi.
+  const ppManual = { id: 'pp5', date: '2026-12-18', amount: -40, name: 'PayPal', description: 'PayPal Manuale', category: 'Shopping', catManual: true };
+  const ppTransfer = { id: 'pp6', date: '2026-12-19', amount: -50, name: 'PayPal', description: 'PayPal', category: 'Contanti e servizi bancari', type: 'transfer' };
+  assert.deepEqual(similarMerchantTxs([pp1, pp2, ppManual, ppTransfer], pp1, 'Regali').map(x => x.id), ['pp2']);
+
+  // Verifica nel codice di app.js: applyCategory NON chiama piu' learnRule ne'
+  // applyLearnedRules; l'apprendimento avviene solo tramite conferma esplicita.
+  const appSrc02819 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+  const applyStart = appSrc02819.indexOf('function applyCategory(');
+  const confirmStart = appSrc02819.indexOf('function confirmApplyCategorySelected(');
+  assert.ok(applyStart > 0 && confirmStart > applyStart);
+  const applyBody = appSrc02819.slice(applyStart, confirmStart);
+  assert.equal(applyBody.includes('learnRule('), false);
+  assert.equal(applyBody.includes('applyLearnedRules('), false);
+  assert.ok(applyBody.includes('queueCategoryConfirm('));
+  const confirmBody = appSrc02819.slice(confirmStart, appSrc02819.indexOf('function saveTxDraft('));
+  assert.ok(confirmBody.includes('applySimilarCategorySelection('));
+  assert.equal((appSrc02819.match(/\blearnRule\(/g) || []).length, 0);
+  assert.ok(appSrc02819.includes('data-catconfirm="only">Solo questo</button>'));
+  assert.ok(appSrc02819.includes('data-catconfirm="selected"'));
+  const swSrc02819 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+  assert.match(swSrc02819, /const V = 'v\d+'/);
+}
+console.log("ok no-auto-category-rules-02819");
+
+// v0.28.20 Parte 1: migrazione una tantum PayPal Regali -> Shopping (eccezione
+// -128,00 EUR del 2026-12-22) e rimozione regole apprese PayPal/Unieuro -> Regali.
+import { migratePaypalRegali20261224 } from '../app/js/logic.js';
+{
+  const simStore = {
+    tx: [
+      { id: 'pp-73', date: '2026-12-12', amount: -73.96, name: 'PayPal', description: 'ADEUDO // PAYPAL', category: 'Regali' },
+      { id: 'pp-13', date: '2026-12-18', amount: -13.98, name: 'PayPal', description: 'ADEUDO // PAYPAL', category: 'Regali' },
+      { id: 'pp-128', date: '2026-12-22', amount: -128.00, name: 'PayPal', description: 'ADEUDO // PAYPAL', category: 'Regali' },
+      { id: 'un-33', date: '2026-12-15', amount: -33.42, name: 'Unieuro', description: 'PAGO CON TARJETA // UNIEURO', category: 'Regali' },
+      // Casi di contorno: PayPal -128 in data diversa -> Shopping; entrata PayPal -> non toccata;
+      // PayPal in categoria diversa da Regali -> non toccata.
+      { id: 'pp-128-other', date: '2026-12-10', amount: -128.00, name: 'PayPal', description: 'PayPal altro giorno', category: 'Regali' },
+      { id: 'pp-in', date: '2026-12-20', amount: 25.00, name: 'PayPal', description: 'Rimborso PayPal', category: 'Regali' },
+      { id: 'pp-othercat', date: '2026-12-19', amount: -19.99, name: 'PayPal', description: 'PayPal', category: 'Tempo libero' },
+    ],
+    learned: {
+      ...learnRule({}, { name: 'PayPal' }, 'Regali'),
+      ...learnRule({}, { name: 'Unieuro' }, 'Regali'),
+      conad: 'Alimentari e supermercati',
+      feltrinelli: 'Regali',
+      amazon: 'Shopping',
+    },
+    fixPaypalRegali20261224: false,
+  };
+
+  const r1 = migratePaypalRegali20261224(simStore);
+  assert.equal(r1.ran, true);
+  assert.equal(r1.txFixed, 3);
+  assert.equal(r1.rulesRemoved, 2);
+  assert.equal(simStore.fixPaypalRegali20261224, true);
+
+  const byId = Object.fromEntries(simStore.tx.map(t => [t.id, t]));
+  assert.equal(byId['pp-73'].category, 'Shopping');
+  assert.equal(byId['pp-73'].catManual, true);
+  assert.equal(byId['pp-13'].category, 'Shopping');
+  assert.equal(byId['pp-13'].catManual, true);
+  assert.equal(byId['pp-128'].category, 'Regali');
+  assert.equal(byId['pp-128'].catManual, undefined);
+  assert.equal(byId['un-33'].category, 'Regali');
+  assert.equal(byId['pp-128-other'].category, 'Shopping');
+  assert.equal(byId['pp-128-other'].catManual, true);
+  assert.equal(byId['pp-in'].category, 'Regali');
+  assert.equal(byId['pp-othercat'].category, 'Tempo libero');
+
+  // Entrambe le regole PayPal->Regali e Unieuro->Regali sono sparite; le altre intatte.
+  assert.equal('paypal' in simStore.learned, false);
+  assert.equal('unieuro' in simStore.learned, false);
+  assert.equal(simStore.learned.conad, 'Alimentari e supermercati');
+  assert.equal(simStore.learned.feltrinelli, 'Regali');
+  assert.equal(simStore.learned.amazon, 'Shopping');
+
+  // Anche riapplicando regole apprese (e un eventuale sync) i PayPal riparati restano Shopping.
+  const afterRules = applyLearnedRules(simStore.tx, { paypal: 'Altro' });
+  const afterById = Object.fromEntries(afterRules.tx.map(t => [t.id, t]));
+  assert.equal(afterById['pp-73'].category, 'Shopping');
+  assert.equal(afterById['pp-13'].category, 'Shopping');
+
+  // Seconda esecuzione: flag gia' impostato -> non tocca nulla nemmeno se compaiono nuovi dati.
+  simStore.tx.push({ id: 'pp-later', date: '2026-12-25', amount: -10, name: 'PayPal', description: 'PayPal', category: 'Regali' });
+  simStore.learned.paypal = 'Regali';
+  const r2 = migratePaypalRegali20261224(simStore);
+  assert.deepEqual(r2, { ran: false, txFixed: 0, rulesRemoved: 0 });
+  assert.equal(simStore.tx.find(t => t.id === 'pp-later').category, 'Regali');
+  assert.equal(simStore.learned.paypal, 'Regali');
+
+  // Store vuoto/demo: nessuna modifica ma il flag viene comunque impostato.
+  const emptyStore = { tx: [{ id: 'd1', date: '2026-12-12', amount: -50, name: 'Supermercato', category: 'Alimentari e supermercati' }], learned: {}, fixPaypalRegali20261224: false };
+  const rEmpty = migratePaypalRegali20261224(emptyStore);
+  assert.deepEqual(rEmpty, { ran: true, txFixed: 0, rulesRemoved: 0 });
+  assert.equal(emptyStore.fixPaypalRegali20261224, true);
+
+  // Verifica wiring in app.js: flag in store e chiamata PRIMA di applyLearnedRules.
+  const appSrcMig = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrcMig.includes('get fixPaypalRegali20261224()'));
+  const migPos = appSrcMig.indexOf('migratePaypalRegali20261224(store)');
+  const lrPos = appSrcMig.indexOf('applyLearnedRules(store.tx, store.learned)');
+  assert.ok(migPos > 0 && lrPos > migPos);
+}
+console.log("ok paypal-regali-migration-20261224");
+
+// v0.28.20 Parte 2: dialogo «movimenti simili» a elenco con ordinamento per
+// vicinanza di importo e creazione regola SOLO quando tutti sono selezionati.
+import { shouldLearnSimilarRule, applySimilarCategorySelection } from '../app/js/logic.js';
+{
+  const ref = { id: 'p0', date: '2026-12-22', amount: -25.00, name: 'PayPal', description: 'PayPal', category: 'Regali' };
+  const cFar = { id: 'p1', date: '2026-12-12', amount: -128.00, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cMid = { id: 'p2', date: '2026-12-14', amount: -73.96, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cNear = { id: 'p3', date: '2026-12-16', amount: -26.50, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cClose = { id: 'p4', date: '2026-12-18', amount: -13.98, name: 'PayPal', description: 'PayPal', category: 'Shopping' };
+  const cTieOld = { id: 'p5', date: '2026-12-01', amount: -23.50, name: 'PayPal', description: 'PayPal', category: 'Shopping' }; // diff 1.50 come p3, ma piu' vecchio
+  const allTxs = [ref, cFar, cMid, cTieOld, cNear, cClose];
+
+  const cands = similarMerchantTxs(allTxs, ref, 'Regali');
+  // Distanze da -25.00: p3 (1.50, 2026-12-16), p5 (1.50, 2026-12-01), p4 (11.02), p2 (48.96), p1 (103.00).
+  assert.deepEqual(cands.map(x => x.id), ['p3', 'p5', 'p4', 'p2', 'p1']);
+
+  // Condizione di creazione regola: tutti selezionati -> true; parziale/vuoto/duplicati -> false.
+  const candIds = ['p3', 'p4', 'p2'];
+  assert.equal(shouldLearnSimilarRule(candIds, ['p3', 'p4', 'p2']), true);
+  assert.equal(shouldLearnSimilarRule(candIds, ['p3', 'p4']), false);
+  assert.equal(shouldLearnSimilarRule(candIds, ['p3', 'p3', 'p3']), false);
+  assert.equal(shouldLearnSimilarRule(candIds, []), false);
+  assert.equal(shouldLearnSimilarRule([], []), false);
+
+  // Applicazione con TUTTI selezionati -> categoria applicata a tutti + regola creata.
+  const baseTxs = [ref, cNear, cClose, cMid];
+  const full = applySimilarCategorySelection({
+    txs: baseTxs,
+    learned: { conad: 'Alimentari e supermercati' },
+    tx: ref,
+    category: 'Regali',
+    candidateIds: ['p3', 'p4', 'p2'],
+    selectedIds: ['p3', 'p4', 'p2'],
+  });
+  assert.equal(full.ruleLearned, true);
+  assert.equal(full.appliedCount, 3);
+  assert.equal(full.learned.paypal, 'Regali');
+  assert.equal(full.learned.conad, 'Alimentari e supermercati');
+  assert.deepEqual(full.tx.filter(x => x.id !== 'p0').map(x => x.category), ['Regali', 'Regali', 'Regali']);
+
+  // Applicazione con selezione PARZIALE -> solo gli spuntati cambiano (catManual: true), NESSUNA regola creata.
+  const partial = applySimilarCategorySelection({
+    txs: baseTxs,
+    learned: { conad: 'Alimentari e supermercati' },
+    tx: ref,
+    category: 'Regali',
+    candidateIds: ['p3', 'p4', 'p2'],
+    selectedIds: ['p3', 'p4'],
+  });
+  assert.equal(partial.ruleLearned, false);
+  assert.equal(partial.appliedCount, 2);
+  assert.equal('paypal' in partial.learned, false);
+  assert.equal(partial.learned.conad, 'Alimentari e supermercati');
+  const pById = Object.fromEntries(partial.tx.map(x => [x.id, x]));
+  assert.equal(pById.p3.category, 'Regali');
+  assert.equal(pById.p3.catManual, true);
+  assert.equal(pById.p4.category, 'Regali');
+  assert.equal(pById.p4.catManual, true);
+  assert.equal(pById.p2.category, 'Shopping');
+  assert.equal(pById.p2.catManual, undefined);
+
+  // Selezione vuota -> nessuna modifica, nessuna regola.
+  const none = applySimilarCategorySelection({
+    txs: baseTxs,
+    learned: {},
+    tx: ref,
+    category: 'Regali',
+    candidateIds: ['p3', 'p4', 'p2'],
+    selectedIds: [],
+  });
+  assert.equal(none.ruleLearned, false);
+  assert.equal(none.appliedCount, 0);
+  assert.deepEqual(none.learned, {});
+
+  // Controllo UI dialogo, CSS mobile e Service Worker v56.
+  const appSrc02820 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc02820.includes('data-catconfirm-toggle='));
+  assert.ok(appSrc02820.includes('data-catconfirm="only">Solo questo</button>'));
+  assert.ok(appSrc02820.includes('>Applica ai selezionati</button>'));
+  const cssSrc02820 = readFileSync(new URL('../app/style.css', import.meta.url), 'utf8');
+  assert.ok(cssSrc02820.includes('.sim-list{') && cssSrc02820.includes('overflow-y:auto'));
+  assert.ok(cssSrc02820.includes('.sim-chk{width:24px;height:24px'));
+  const swSrc02820 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+  assert.match(swSrc02820, /const V = 'v\d+'/);
+}
+console.log("ok similar-picker-02820");

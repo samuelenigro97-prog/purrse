@@ -172,7 +172,7 @@ h1{font-size:22px;font-weight:700;letter-spacing:-.02em;margin:4px 0 8px}
 .banklogo img{max-width:34px;max-height:34px;display:block}
 .bhero b{font-size:21px;font-weight:600;display:block;font-variant-numeric:tabular-nums}.bhero small{color:var(--m);font-size:14px}
 .mini{position:relative;width:64px;height:64px}.mini svg{transform:rotate(-90deg);width:100%;height:100%}.mini span{position:absolute;inset:0;display:grid;place-items:center;font-size:14px;font-weight:600}
-.bar{height:10px;border-radius:999px;background:var(--pl);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;border-radius:999px}
+.bar{position:relative;height:10px;border-radius:999px;background:var(--pl);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;border-radius:999px}.bar i.debt{position:absolute;top:0;right:0;background:var(--r)}.bar.full i{border-radius:0}
 .brow{padding:13px 0;border-bottom:1px solid var(--line);width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left;display:block}
 .brow:last-child{border:0}
 .brow.saveblock{border-top:1px solid var(--line)}
@@ -261,6 +261,12 @@ p.hint{color:var(--m);font-size:14px;line-height:1.5}
 .labchip.obblighi{background:#ffb02026;color:var(--amber)}
 .labchip.necessita{background:#32d97b24;color:var(--g)}
 .labchip.desideri{background:#ff2e8824;color:var(--pink)}
+.labchip.entrate{background:var(--pl);color:var(--p)}
+.labchip.unassigned{background:var(--line);color:var(--m)}
+.row .n .catrow-head{display:flex;align-items:center;gap:6px;min-width:0;overflow:visible}
+.row .n .catrow-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.row .n .labchip{margin-left:0;flex:none}
+.kvrow .kv .labchip{font-size:13px;padding:3px 10px;margin-left:0}
 .kvrow select.inline{border:0;background:transparent;color:var(--t);font:inherit;font-size:15px;font-weight:500;text-align:right;max-width:180px;padding:4px 0}
 .kvrow select.inline option{color:#111}
 .ndnote{display:flex;justify-content:space-between;color:var(--m);font-size:14px;padding:11px 0 2px;font-variant-numeric:tabular-nums}
@@ -332,3 +338,32 @@ p.alertline>span{flex:1;min-width:0}
 .alertx{-webkit-appearance:none;appearance:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;min-width:36px;min-height:36px;margin-left:auto;padding:0;border-radius:50%;background:var(--alertx-bg);border:1px solid var(--alertx-line);color:var(--t);font-size:17px;font-weight:600;line-height:1;cursor:pointer;flex:none;transition:background .15s ease,transform .1s ease}
 .alertx:hover{background:var(--alertx-bg-act)}
 .alertx:active{background:var(--alertx-bg-act);transform:scale(.94)}
+
+/* v0.28.17: schermata di blocco connessione al Mac (attiva solo su *.ts.net) */
+body.health-locked{overflow:hidden}
+a.btn{text-decoration:none;text-align:center}
+.health-overlay{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));background:var(--bg);background-image:radial-gradient(ellipse 90% 340px at 50% -110px,var(--glow),transparent 72%)}
+.health-card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:28px 22px;max-width:400px;width:100%;box-shadow:var(--sh);text-align:center}
+.health-icon{width:56px;height:56px;border-radius:50%;background:var(--rl);color:var(--r);display:inline-grid;place-items:center;margin:0 auto 14px}
+.health-card h2{font-size:21px;font-weight:700;letter-spacing:-.01em;margin:0 0 10px;color:var(--t)}
+.health-card p{font-size:15.5px;line-height:1.5;color:var(--m);margin:0 0 20px}
+.health-acts{display:flex;flex-direction:column;gap:10px}
+.health-acts .btn{margin-top:0}
+.health-acts .btn:disabled{opacity:.65;cursor:wait}
+
+/* v0.28.20: dialogo movimenti simili a elenco (mobile-friendly) */
+.modal-box.modal-sim{max-width:460px;max-height:calc(100dvh - 32px);display:flex;flex-direction:column}
+.modal-sim .sim-lead{margin-bottom:12px}
+.sim-list{flex:1 1 auto;min-height:0;max-height:min(46vh,320px);overflow-y:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:14px;background:var(--bg);margin-bottom:10px}
+.sim-row{display:flex;align-items:center;gap:12px;padding:12px;min-height:56px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none}
+.sim-row:last-child{border-bottom:0}
+.sim-row:active{background:var(--pl)}
+.sim-chk{width:24px;height:24px;min-width:24px;min-height:24px;margin:0;accent-color:var(--p);flex:none;cursor:pointer}
+.sim-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sim-name{font-size:15px;font-weight:600;color:var(--t);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim-meta{font-size:13px;color:var(--m);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim-amt{font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--t);flex:none}
+.sim-amt.inc{color:var(--p)}
+.modal-sim .sim-note{font-size:13px;line-height:1.4;color:var(--m);margin-bottom:14px}
+.modal-sim .modal-acts .btn{padding:13px 12px;font-size:15px}
+.modal-sim .modal-acts .btn:disabled{opacity:.45;cursor:not-allowed}
