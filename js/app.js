@@ -8,15 +8,16 @@ import {
   leftAfterFixed, toCSV, parseTags, ACCOUNT_TYPES, ensureAccounts,
   accountBalance, totalBalance, ensureBankAccount, mapBankTx,
   mergeBankTransactions, shouldAutoSyncBank, monthLabelTotals, splitTargets,
-  labelSavingsRate, savingsEnvelope, spendBarTone, savingsGoalSteps, numUp,
+  labelSavingsRate, savingsEnvelope, ndBarMetrics, spendBarTone, savingsGoalSteps, numUp,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
-  learnRule, applyLearnedRules, applyRecurringDetection,
+  similarMerchantTxs, applySimilarCategorySelection, applyLearnedRules, migratePaypalRegali20261224, applyRecurringDetection,
   subscriptions, forecastMonthEnd, categoryAverages,
   CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare, cumulativeCycleSeries,
   smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
   makeTransferPair, removeTxWithPeer, transferPeerOf,
   goalProgress, applyGoalContribution, normalizeRecurrent,
+  catSection, shouldEnableHealthGate,
 } from './logic.js';
 
 // URL del backend banca (vedi cartella backend/ nel repo): vuoto = percorso
@@ -54,6 +55,7 @@ const store = {
   get bankUrl() { return localStorage.getItem('bankUrl') || ''; }, set bankUrl(v) { v ? localStorage.setItem('bankUrl', v) : localStorage.removeItem('bankUrl'); },
   get lastBankSync() { return localStorage.getItem('lastBankSync') || ''; }, set lastBankSync(v) { v ? localStorage.setItem('lastBankSync', v) : localStorage.removeItem('lastBankSync'); },
   get bankMigrated() { return localStorage.getItem('bankMigrated') === '1'; }, set bankMigrated(v) { v ? localStorage.setItem('bankMigrated', '1') : localStorage.removeItem('bankMigrated'); },
+  get fixPaypalRegali20261224() { return localStorage.getItem('fixPaypalRegali20261224') === '1'; }, set fixPaypalRegali20261224(v) { v ? localStorage.setItem('fixPaypalRegali20261224', '1') : localStorage.removeItem('fixPaypalRegali20261224'); },
 };
 // Dati demo (solo copia pubblica Purrse): alla primissima apertura, quando
 // lo storage dei movimenti non e' mai stato scritto, l'app si popola di un
@@ -184,6 +186,11 @@ if (!store.settings.catSetV25) {
 // Migrazione automatica: ogni movimento appartiene sempre a un conto
 { const m = ensureAccounts(store.tx, store.accounts); if (m.changed) { store.accounts = m.accounts; store.tx = m.tx; } }
 
+// Migrazione una tantum (24/12/2026): sposta in Shopping le uscite PayPal
+// finite in Regali (tranne -128,00 EUR del 2026-12-22) e cancella le regole
+// apprese PayPal->Regali e Unieuro->Regali prima di riapplicare le regole.
+migratePaypalRegali20261224(store);
+
 // v0.16: a ogni caricamento le regole apprese si riapplicano ai movimenti
 // non categorizzati a mano e gli abbonamenti vengono rilevati dallo
 // storico. Le scelte manuali (catManual/recManual) vincono sempre.
@@ -209,6 +216,7 @@ const cat = c => CATEGORIES[c] || CATEGORIES.Altro;
 const fmtAmt = n => num(n, 2);
 const toNum = s => parseFloat(String(s ?? '').trim().replace(/\./g, '').replace(',', '.'));
 const fullDate = d => new Date(d + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+const shortDate = d => d && /^\d{4}-\d{2}-\d{2}/.test(d) ? new Date(d.slice(0, 10) + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }) : String(d || '');
 
 // Mese iniziale: l'ultimo periodo con movimenti, oppure il periodo corrente
 const latestPeriod = () => {
@@ -240,6 +248,7 @@ const S = {
   selectMode: false,
   selectedIds: [],
   savingFilter: false,
+  catConfirm: null,
   bank: { state: 'idle', linked: false, bank: '', linkedAt: '', lastFetch: '', txCount: null, syncing: false, msg: '', confirmMigrate: false },
 };
 
@@ -412,9 +421,9 @@ const alertsCard = () => {
   if (!alerts.length) return '';
   const line = a => {
     const x = `<button type="button" class="alertx" data-dismissalert="${esc(alertKey(a))}" aria-label="Chiudi avviso">✕</button>`;
-    if (a.type === 'renewal') return `<p class="hint alertline" style="margin:2px 0"><span>\u{1F514} <b>${esc(a.name)}</b>: rinnovo il ${esc(a.date)} · ${eur(a.amount)}</span>${x}</p>`;
-    if (a.type === 'large') return `<p class="hint alertline" style="margin:2px 0"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: movimento grande ${eur(a.amount)} · ${esc(a.date)}</span>${x}</p>`;
-    return `<p class="hint alertline" style="margin:2px 0"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: spesa insolita ${eur(a.amount)} (${esc(a.category)}) · ${esc(a.date)}</span>${x}</p>`;
+    if (a.type === 'renewal') return `<p class="hint alertline"><span>\u{1F514} <b>${esc(a.name)}</b>: rinnovo il ${esc(a.date)} · ${eur(a.amount)}</span>${x}</p>`;
+    if (a.type === 'large') return `<p class="hint alertline"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: movimento grande ${eur(a.amount)} · ${esc(a.date)}</span>${x}</p>`;
+    return `<p class="hint alertline"><span>\u26A0\uFE0F <b>${esc(a.name)}</b>: spesa insolita ${eur(a.amount)} (${esc(a.category)}) · ${esc(a.date)}</span>${x}</p>`;
   };
   return `<div class="card"><h3 style="font-weight:500;margin-bottom:6px">Avvisi</h3>${alerts.map(line).join('')}</div>`;
 };
@@ -552,6 +561,7 @@ const salaryPayer = () => String(store.settings.salaryPayer || '').trim().toLowe
 const ndData = () => {
   const totals = monthLabelTotals(scopedTx(), S.month, labelOverrides(), startDay());
   const targets = splitTargets(totals.income, splitPct());
+  const bars = ndBarMetrics(totals, targets);
   return {
     totals, targets,
     necSpent: totals.labels.necessita,
@@ -559,16 +569,17 @@ const ndData = () => {
     // v0.27: segno vero (entrate − uscite del ciclo): niente clamp qui,
     // chi disegna barre/percentuali limita localmente la sola grafica.
     savedReal: totals.saved,
-    // v0.28: busta Risparmio della card — parte dall'obiettivo e scende
-    // solo di sforamenti Necessità/Desideri e spese senza etichetta.
-    envelope: savingsEnvelope(totals, targets),
+    // v0.28 / v0.28.18: busta Risparmio ed erosione a cascata del debito
+    // (prima Necessità, poi Risparmio per la sola eccedenza + non etichettate).
+    envelope: bars.env,
+    bars,
   };
 };
 
 // Blocco con barra obiettivo/reale (barra di avanzamento budget).
 // Con drill ('necessita' | 'desideri') il blocco diventa un pulsante:
 // il tocco apre l'elenco dei movimenti che compongono l'importo.
-function ndBlock(title, real, target, color, realNote, overNote, drill, base, kind = 'spend', env = null) {
+function ndBlock(title, real, target, color, realNote, overNote, drill, base, kind = 'spend', env = null, bar = null) {
   // Importi sempre con i centesimi e differenza calcolata sui valori
   // mostrati (prima arrotondati al centesimo): niente arrotondamenti
   // nascosti tra obiettivo visualizzato e scostamento.
@@ -577,8 +588,11 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
   // Barra sempre valida 0–100% (v0.27): un reale negativo non deve
   // produrre una width invalida che la CSS rende come barra piena.
   const pctRaw = shownTarget > 0 ? shownReal / shownTarget * 100 : 0;
-  let p = Math.max(0, Math.min(100, pctRaw));
-  const left = r2(shownTarget - shownReal);
+  let p = bar ? bar.leftPct : Math.max(0, Math.min(100, pctRaw));
+  const debtPct = bar ? bar.debtPct : 0;
+  const debtAmount = bar ? r2(bar.debtAmount) : 0;
+  const debtReserve = kind === 'spend' && drill === 'necessita' && env ? r2(env.debtNec) : 0;
+  const left = r2(shownTarget - shownReal - debtReserve);
   // Segno vero sull'importo reale (il risparmio può essere negativo);
   // accanto a obiettivo e reale la % sulla base X (entrate del ciclo).
   const snum = v => numUp(v); // v0.28.2: numUp è già consapevole del segno
@@ -588,15 +602,15 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
   // RISPARMIO resta il suo verde: riempirla è l'obiettivo, non un rischio.
   let barColor = kind === 'save' ? color
     : { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(pctRaw)];
-  // Barra Risparmio (v0.28.2, correzione richiesta): il colore segue
-  // la quota SCALATA della busta (drawn% = scalati/obiettivo), stesse
-  // soglie delle barre spesa — verde <50%, gialla 50–84%, rossa ≥85%:
-  // più la busta scende, più la barra diventa gialla e poi rossa.
-  // Sforata oltre: barra piena rossa, come uno sforamento di spesa.
+  // Barra Risparmio (v0.28.2 -> v0.28.18): il colore segue la quota
+  // SCALATA della busta (drawn% = scalati/obiettivo), stesse soglie delle
+  // barre spesa — verde <50%, gialla 50–84%, rossa ≥85%. La parte mangiata
+  // entra da destra come segmento rosso (var(--r)); se over > 0 la sinistra
+  // è 0% e il segmento rosso da destra copre il 100%.
   if (kind === 'save' && env) {
     const drawnPct = shownTarget > 0 ? r2(env.drawn) / shownTarget * 100 : 0;
     barColor = { green: 'var(--g)', yellow: 'var(--amber)', red: 'var(--r)' }[spendBarTone(drawnPct)];
-    if (r2(env.over) > 0) p = 100;
+    if (!bar && r2(env.over) > 0) p = 100;
   }
   // Dicitura di scostamento: le spese sforate restano rosa con «oltre
   // il budget». Per il Risparmio (modello a busta, env) dalla v0.28.1
@@ -615,7 +629,25 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
     const noteSpan = `<span class="${left < 0 ? 'over' : 'under'}">${numUp(left)}€ ${left < 0 ? overNote : 'restanti'}</span>`;
     subRow = `<div class="s"><span>${snum(shownReal)}€ ${realNote}${pctOf(shownReal)}</span>${noteSpan}</div>`;
   }
-  const inner = `<div class="h"><span>${title}</span><b>${numUp(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar"><i style="width:${p}%;background:${barColor}"></i></div>
+  let debtLabel = '';
+  if (debtPct > 0 && debtAmount > 0) {
+    if (kind === 'save' && env) {
+      const ds = r2(env.debtSave), unl = r2(env.unlabeled);
+      debtLabel = ds > 0 && unl > 0
+        ? `Debito da sforamento: ${numUp(ds)} € · non etichettate: ${numUp(unl)} € (totale ${numUp(debtAmount)} €)`
+        : ds > 0
+          ? `Debito da sforamento: ${numUp(ds)} €`
+          : `Spese non etichettate: ${numUp(unl)} €`;
+    } else {
+      debtLabel = `Debito da sforamento: ${numUp(debtAmount)} €`;
+    }
+  }
+  const fmtPct = v => +Number(v || 0).toFixed(2);
+  const isFull = p > 0 && debtPct > 0 && (p + debtPct) >= 99.99;
+  const debtSeg = debtPct > 0
+    ? `<i class="debt" style="width:${fmtPct(debtPct)}%" title="${esc(debtLabel)}" aria-label="${esc(debtLabel)}"></i>`
+    : '';
+  const inner = `<div class="h"><span>${title}</span><b>${numUp(shownTarget)}€${pctOf(shownTarget)}</b></div><div class="bar${isFull ? ' full' : ''}"><i style="width:${fmtPct(p)}%;background:${barColor}"></i>${debtSeg}</div>
   ${subRow}`;
   return drill
     ? `<button class="brow" data-labeldetail="${drill}">${inner}</button>`
@@ -625,9 +657,9 @@ function ndBlock(title, real, target, color, realNote, overNote, drill, base, ki
 // v0.28: la riga «Senza etichetta» non si mostra più nella card: quelle
 // spese restano nei conti interni e scalano la busta Risparmio.
 const ndBlocks = nd => `
-  ${ndBlock('Risparmio', nd.envelope.remaining, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income, 'save', nd.envelope)}
-  ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita', nd.totals.income)}
-  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income)}`;
+  ${ndBlock('Risparmio', nd.envelope.remaining, nd.targets.save, 'var(--g)', 'risparmiati', 'oltre l’obiettivo', null, nd.totals.income, 'save', nd.envelope, nd.bars.save)}
+  ${ndBlock('Necessità', nd.necSpent, nd.targets.fixed, 'var(--cyan)', 'spesi', 'oltre il budget', 'necessita', nd.totals.income, 'spend', nd.envelope, nd.bars.necessita)}
+  ${ndBlock('Desideri', nd.desSpent, nd.targets.fun, 'var(--pink)', 'spesi', 'oltre il budget', 'desideri', nd.totals.income, 'spend', null, nd.bars.desideri)}`;
 
 function savingsClub() {
   const months = [...new Set(store.tx.map(t => periodOf(t.date, startDay())))].sort().filter(m => m <= S.month).slice(-10);
@@ -743,7 +775,7 @@ function bankCard() {
   else if (bk.state === 'unauth') statusLine = 'Token backend mancante o non valido';
   else if (bk.state === 'ok') statusLine = bk.linked ? `Conto collegato: ${bk.bank || 'Banca'}` : 'Nessun conto collegato';
 
-  const lastSync = fmtSyncTime(store.lastBankSync || bk.lastFetch);
+  const lastSync = fmtSyncTime(bk.lastFetch || store.lastBankSync);
   const countRow = bk.state === 'ok' && bk.txCount !== null
     ? `<div class="kvrow"><span class="kl">Movimenti banca</span><span class="kv"><span>${bk.txCount}</span></span></div>`
     : '';
@@ -769,6 +801,44 @@ function migrationModal() {
       <div class="modal-acts">
         <button class="btn sec2" data-bankmig="cancel">Annulla</button>
         <button class="btn" data-bankmig="confirm">Conferma</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function catConfirmNoteText(selCount, total) {
+  if (selCount === 0) return 'Nessun movimento selezionato.';
+  if (selCount === total) return `Tutti selezionati (${total}/${total}): verrà salvata anche la regola per i futuri movimenti.`;
+  return `${selCount} di ${total} selezionati: nessuna regola automatica verrà creata.`;
+}
+
+function catConfirmModal() {
+  const cc = S.catConfirm;
+  if (!cc) return '';
+  const selectedSet = new Set(cc.selectedIds || []);
+  const total = cc.items.length;
+  const selCount = cc.items.filter(it => selectedSet.has(it.id)).length;
+  const merch = cc.merchant ? ` ${esc(cc.merchant)}` : '';
+  const rows = cc.items.map(it => {
+    const checked = selectedSet.has(it.id);
+    return `<label class="sim-row">
+      <input type="checkbox" class="sim-chk" data-catconfirm-toggle="${esc(it.id)}"${checked ? ' checked' : ''}>
+      <span class="sim-info">
+        <span class="sim-name">${esc(it.name)}</span>
+        <span class="sim-meta">${esc(shortDate(it.date))} · ${esc(it.category)}</span>
+      </span>
+      <span class="sim-amt${it.amount > 0 ? ' inc' : ''}">${esc(formatListAmount(it.amount))}</span>
+    </label>`;
+  }).join('');
+  return `<div class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="catc-title">
+    <div class="modal-box modal-sim">
+      <h3 id="catc-title">Movimenti simili</h3>
+      <p class="sim-lead">Scegli a quali altri movimenti${merch} applicare "${esc(cc.category)}":</p>
+      <div class="sim-list" role="group" aria-label="Elenco movimenti simili">${rows}</div>
+      <p class="sim-note" id="catc-note">${esc(catConfirmNoteText(selCount, total))}</p>
+      <div class="modal-acts">
+        <button class="btn sec2" data-catconfirm="only">Solo questo</button>
+        <button class="btn" data-catconfirm="selected"${selCount === 0 ? ' disabled' : ''}>Applica ai selezionati</button>
       </div>
     </div>
   </div>`;
@@ -829,6 +899,7 @@ function txDetailScreen(id) {
   const acc = accById(raw.accountId);
   const t = normalizeTx(raw, acc?.currency || 'EUR');
   const tr = isTransfer(t);
+  const sec = catSection(t.category, labelOverrides());
   const heroTile = tr ? badge('swap', '#8282a8', 64) : badge(cat(t.category).icon, cat(t.category).color, 64);
 
   const pills = [];
@@ -859,7 +930,8 @@ function txDetailScreen(id) {
     <div class="kvrow"><span class="kl">Data</span><span class="kv"><span>${fullDate(t.date)}</span></span></div>
     ${tr
       ? `<div class="kvrow"><span class="kl">Categoria</span><span class="kv">${badge('swap', '#8282a8', 26)}<span>Trasferimento interno</span></span></div>`
-      : `<button class="kvrow act" data-pickdetailcat="${esc(t.id)}"><span class="kl">Categoria</span><span class="kv">${badge(cat(t.category).icon, cat(t.category).color, 26)}<span>${esc(t.category)}</span><span class="chev">${icon('chev', 20)}</span></span></button>`}
+      : `<button class="kvrow act" data-pickdetailcat="${esc(t.id)}"><span class="kl">Categoria</span><span class="kv">${badge(cat(t.category).icon, cat(t.category).color, 26)}<span>${esc(t.category)}</span><span class="chev">${icon('chev', 20)}</span></span></button>
+    <div class="kvrow"><span class="kl">Sezione</span><span class="kv"><span class="labchip ${sec.key || 'unassigned'}">${esc(sec.label)}</span></span></div>`}
     <div class="kvrow"><span class="kl">Wallet</span><span class="kv">${badge(acc?.type === 'cash' ? 'money' : 'wallet', '#6e349c', 26)}<span>${esc(acc?.name || 'Conto')}</span></span></div>
     <div class="kvrow"><span class="kl">Dettagli grezzi</span><span class="kv raw"><span>${esc(t.description || t.name || '')}</span></span></div>
   </div>
@@ -995,8 +1067,12 @@ function pickerScreen(sc) {
     const allOpt = sc.target === 'filterCat'
       ? `<button class="row" data-pickval=""><span class="n"><span>Tutte le categorie</span></span>${!cur ? `<span class="chk">${icon('check')}</span>` : ''}</button>`
       : '';
-    const cats = Object.keys(CATEGORIES).filter(c => !q || c.toLowerCase().includes(q) || (cat(c).sub || '').toLowerCase().includes(q));
-    rows = allOpt + cats.map(c => `<button class="row" data-pickval="${esc(c)}">${badge(cat(c).icon, cat(c).color, 38)}<span class="n"><span>${esc(c)}</span><small>${esc(cat(c).sub)}</small></span>${cur === c ? `<span class="chk">${icon('check')}</span>` : ''}</button>`).join('');
+    const ov = labelOverrides();
+    const cats = Object.keys(CATEGORIES).filter(c => !q || c.toLowerCase().includes(q) || (cat(c).sub || '').toLowerCase().includes(q) || catSection(c, ov).label.toLowerCase().includes(q));
+    rows = allOpt + cats.map(c => {
+      const sec = catSection(c, ov);
+      return `<button class="row" data-pickval="${esc(c)}">${badge(cat(c).icon, cat(c).color, 38)}<span class="n"><span class="catrow-head"><span class="catrow-name">${esc(c)}</span><span class="labchip ${sec.key || 'unassigned'}">${esc(sec.label)}</span></span><small>${esc(cat(c).sub)}</small></span>${cur === c ? `<span class="chk">${icon('check')}</span>` : ''}</button>`;
+    }).join('');
   } else if (sc.target === 'filterType') {
     rows = Object.entries(TYPE_LABELS).map(([k, l]) => `<button class="row" data-pickval="${k}"><span class="n"><span>${esc(k === 'all' ? 'Tutti i tipi' : l)}</span></span>${S.fType === k ? `<span class="chk">${icon('check')}</span>` : ''}</button>`).join('');
   } else if (sc.target === 'filterTag') {
@@ -1215,11 +1291,102 @@ async function resolveBankToken() {
   return '';
 }
 
-async function bankFetch(path) {
+const BANK_STATUS_TIMEOUT_MS = 15000;
+const BANK_TX_TIMEOUT_MS = 180000;
+const HEALTH_TIMEOUT_MS = 6000;
+const HEALTH_GATE_ACTIVE = shouldEnableHealthGate(location.hostname);
+
+async function pingMacHealth() {
+  const tok = BANK_TOKEN || store.bankToken;
+  const headers = tok ? { 'X-Bank-Token': tok } : {};
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${bankBase()}/status`, { headers, cache: 'no-store', signal: ctrl.signal });
+    return Boolean(res && res.ok);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let healthInFlight = null;
+
+function healthKeyGuard(e) {
+  const ov = document.getElementById('mac-health-overlay');
+  if (!ov) return;
+  if (e.key === 'Escape' || !ov.contains(document.activeElement)) {
+    if (e.key !== 'Tab') e.preventDefault();
+    e.stopPropagation();
+  }
+}
+
+function showMacHealthOverlay() {
+  if (document.getElementById('mac-health-overlay')) return;
+  const el = document.createElement('div');
+  el.id = 'mac-health-overlay';
+  el.className = 'health-overlay';
+  el.setAttribute('role', 'alertdialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-labelledby', 'mac-health-title');
+  el.innerHTML = `<div class="health-card">
+    <div class="health-icon" aria-hidden="true">${icon('ban', 28)}</div>
+    <h2 id="mac-health-title">Connessione al Mac assente</h2>
+    <p>Purrse non raggiunge il Mac: di solito è Tailscale spento sul telefono. Accendilo e riprova.</p>
+    <div class="health-acts">
+      <a class="btn" href="tailscale://" target="_self">Apri Tailscale</a>
+      <button type="button" class="btn sec2" id="mac-health-retry">Riprova</button>
+    </div>
+  </div>`;
+  el.querySelector('#mac-health-retry').addEventListener('click', () => {
+    runHealthCheck({ triggerAutoSync: true });
+  });
+  document.body.appendChild(el);
+  document.body.classList.add('health-locked');
+  window.addEventListener('keydown', healthKeyGuard, true);
+}
+
+function hideMacHealthOverlay() {
+  const el = document.getElementById('mac-health-overlay');
+  if (!el) return false;
+  el.remove();
+  document.body.classList.remove('health-locked');
+  window.removeEventListener('keydown', healthKeyGuard, true);
+  return true;
+}
+
+function maybeAutoSyncBank() {
+  if ((store.bankMigrated || store.tx.length === 0) && shouldAutoSyncBank(store.lastBankSync)) {
+    syncBank({ force: false, silent: true, wipeLocalFirst: false }).catch(() => {});
+  }
+}
+
+async function runHealthCheck({ triggerAutoSync = false } = {}) {
+  if (!HEALTH_GATE_ACTIVE) return true;
+  if (healthInFlight) return healthInFlight;
+  const retryBtn = document.getElementById('mac-health-retry');
+  if (retryBtn) { retryBtn.disabled = true; retryBtn.textContent = 'Verifica in corso…'; }
+  healthInFlight = (async () => {
+    const ok = await pingMacHealth();
+    if (ok) {
+      const wasShown = hideMacHealthOverlay();
+      if (triggerAutoSync || wasShown) maybeAutoSyncBank();
+    } else {
+      showMacHealthOverlay();
+      const btn = document.getElementById('mac-health-retry');
+      if (btn) { btn.disabled = false; btn.textContent = 'Riprova'; }
+    }
+    return ok;
+  })().finally(() => { healthInFlight = null; });
+  return healthInFlight;
+}
+
+async function bankFetch(path, timeoutMs = BANK_STATUS_TIMEOUT_MS) {
   const tok = await resolveBankToken();
   const headers = tok ? { 'X-Bank-Token': tok } : {};
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     return await fetch(`${bankBase()}${path}`, { headers, cache: 'no-store', signal: ctrl.signal });
   } finally {
@@ -1231,7 +1398,7 @@ async function fetchBankStatus() {
   if (S.bank.state === 'loading') return;
   S.bank.state = 'loading';
   try {
-    const res = await bankFetch('/status');
+    const res = await bankFetch('/status', BANK_STATUS_TIMEOUT_MS);
     if (res.status === 401) {
       S.bank.state = 'unauth';
     } else if (!res.ok) {
@@ -1255,12 +1422,101 @@ async function fetchBankStatus() {
   if (S.tab === 'account' && !curScreen()) render();
 }
 
+function applyBankTransactions(data, { wipeLocalFirst = false, silent = false } = {}) {
+  // Assicura l'esistenza del conto collegato (in migrazione rimuove il placeholder vuoto 'Conto principale')
+  const baseAccounts = wipeLocalFirst
+    ? store.accounts.filter(a => !(a.id === 'default' && a.name === 'Conto principale' && !(Number(a.initialBalance) || 0)))
+    : store.accounts;
+  const ens = ensureBankAccount(baseAccounts, S.bank.bank);
+  if (ens.changed || baseAccounts.length !== store.accounts.length) store.accounts = ens.accounts;
+  const bankAcc = ens.account;
+  if (wipeLocalFirst && S.accountId === 'default') S.accountId = '';
+
+  const baseTx = wipeLocalFirst ? [] : store.tx;
+  const merged = mergeBankTransactions(baseTx, data.transactions, {
+    accountId: bankAcc.id,
+    currency: bankAcc.currency || 'EUR',
+    idGen: () => crypto.randomUUID(),
+    categorizeFn: m => categorize(m, store.learned, store.rules),
+  });
+
+  { const lr = applyLearnedRules(merged.tx, store.learned); store.tx = applyRecurringDetection(lr.tx).tx; }
+  store.bankMigrated = true;
+  const syncedAt = data.fetched_at || (data.in_progress ? store.lastBankSync : new Date().toISOString());
+  if (syncedAt) store.lastBankSync = syncedAt;
+  S.bank.state = 'ok';
+  S.bank.linked = true;
+  S.bank.lastFetch = data.fetched_at || S.bank.lastFetch || store.lastBankSync;
+  S.bank.txCount = data.transactions.length;
+
+  if (merged.added.length || wipeLocalFirst) S.month = latestPeriod();
+  if (!silent) {
+    if (data.in_progress) {
+      S.bank.msg = merged.added.length
+        ? `Sincronizzazione già in corso sul server: caricati ${merged.added.length} movimenti dalla cache.`
+        : 'Sincronizzazione con la banca già in corso sul server: dati in cache già aggiornati.';
+    } else {
+      S.bank.msg = wipeLocalFirst
+        ? `Migrazione completata: ${merged.added.length} movimenti sincronizzati dal conto collegato.`
+        : merged.added.length
+          ? `${merged.added.length} nuovi movimenti sincronizzati.`
+          : 'Conto già aggiornato, nessun nuovo movimento.';
+    }
+  }
+}
+
+async function recoverForcedBankSync(prevLastFetch, { wipeLocalFirst = false, silent = false } = {}) {
+  try {
+    const stRes = await bankFetch('/status', BANK_STATUS_TIMEOUT_MS);
+    if (stRes.status === 401) {
+      S.bank.state = 'unauth';
+      if (!silent) S.bank.msg = 'Token backend mancante o non valido.';
+      return;
+    }
+    const stData = await stRes.json().catch(() => null);
+    if (!stRes.ok || !stData || !stData.ok) {
+      S.bank.state = 'unreachable';
+      if (!silent) S.bank.msg = 'Server non raggiungibile';
+      return;
+    }
+    S.bank.state = 'ok';
+    S.bank.linked = Boolean(stData.linked);
+    S.bank.bank = stData.bank || S.bank.bank || 'Banca';
+    S.bank.linkedAt = stData.linked_at || S.bank.linkedAt || '';
+    S.bank.txCount = typeof stData.tx_count === 'number' ? stData.tx_count : S.bank.txCount;
+    const newLastFetch = stData.last_fetch || '';
+    if (newLastFetch) S.bank.lastFetch = newLastFetch;
+
+    if (newLastFetch && newLastFetch !== prevLastFetch) {
+      const cacheRes = await bankFetch('/transactions', BANK_TX_TIMEOUT_MS);
+      if (cacheRes.status === 401) {
+        S.bank.state = 'unauth';
+        if (!silent) S.bank.msg = 'Token backend mancante o non valido.';
+        return;
+      }
+      const cacheData = await cacheRes.json().catch(() => null);
+      if (cacheRes.ok && cacheData && cacheData.ok && Array.isArray(cacheData.transactions)) {
+        applyBankTransactions(cacheData, { wipeLocalFirst, silent });
+        return;
+      }
+      if (!silent) S.bank.msg = cacheData?.error || 'Sincronizzazione completata sul server: riprova per leggere i nuovi movimenti.';
+      return;
+    }
+
+    if (!silent) S.bank.msg = 'Sincronizzazione ancora in corso sul server. Riprova tra qualche minuto.';
+  } catch {
+    S.bank.state = 'unreachable';
+    if (!silent) S.bank.msg = 'Server non raggiungibile';
+  }
+}
+
 async function syncBank({ force = false, silent = false, wipeLocalFirst = false } = {}) {
   if (S.bank.syncing) return;
   S.bank.syncing = true;
+  const prevLastFetch = S.bank.lastFetch || store.lastBankSync || '';
   if (!silent) { S.bank.msg = ''; render(); }
   try {
-    const res = await bankFetch(`/transactions${force ? '?force=1' : ''}`);
+    const res = await bankFetch(`/transactions${force ? '?force=1' : ''}`, BANK_TX_TIMEOUT_MS);
     if (res.status === 401) {
       S.bank.state = 'unauth';
       if (!silent) S.bank.msg = 'Token backend mancante o non valido.';
@@ -1268,48 +1524,23 @@ async function syncBank({ force = false, silent = false, wipeLocalFirst = false 
     }
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok || !Array.isArray(data.transactions)) {
+      if (force && !res.ok && !data?.error) {
+        await recoverForcedBankSync(prevLastFetch, { wipeLocalFirst, silent });
+        return;
+      }
       if (!silent) S.bank.msg = data?.error || 'Server non raggiungibile';
       if (!res.ok && !data?.error) S.bank.state = 'unreachable';
       return;
     }
 
-    // Assicura l'esistenza del conto collegato (in migrazione rimuove il placeholder vuoto 'Conto principale')
-    const baseAccounts = wipeLocalFirst
-      ? store.accounts.filter(a => !(a.id === 'default' && a.name === 'Conto principale' && !(Number(a.initialBalance) || 0)))
-      : store.accounts;
-    const ens = ensureBankAccount(baseAccounts, S.bank.bank);
-    if (ens.changed || baseAccounts.length !== store.accounts.length) store.accounts = ens.accounts;
-    const bankAcc = ens.account;
-    if (wipeLocalFirst && S.accountId === 'default') S.accountId = '';
-
-    const baseTx = wipeLocalFirst ? [] : store.tx;
-    const merged = mergeBankTransactions(baseTx, data.transactions, {
-      accountId: bankAcc.id,
-      currency: bankAcc.currency || 'EUR',
-      idGen: () => crypto.randomUUID(),
-      categorizeFn: m => categorize(m, store.learned, store.rules),
-    });
-
-    { const lr = applyLearnedRules(merged.tx, store.learned); store.tx = applyRecurringDetection(lr.tx).tx; }
-    store.bankMigrated = true;
-    store.lastBankSync = new Date().toISOString();
-    S.bank.state = 'ok';
-    S.bank.linked = true;
-    S.bank.lastFetch = data.fetched_at || store.lastBankSync;
-    S.bank.txCount = data.transactions.length;
-
-    if (merged.added.length || wipeLocalFirst) S.month = latestPeriod();
-    if (!silent) {
-      S.bank.msg = wipeLocalFirst
-        ? `Migrazione completata: ${merged.added.length} movimenti sincronizzati dal conto collegato.`
-        : merged.added.length
-          ? `${merged.added.length} nuovi movimenti sincronizzati.`
-          : 'Conto già aggiornato, nessun nuovo movimento.';
-    }
-
+    applyBankTransactions(data, { wipeLocalFirst, silent });
   } catch {
-    S.bank.state = 'unreachable';
-    if (!silent) S.bank.msg = 'Server non raggiungibile';
+    if (force) {
+      await recoverForcedBankSync(prevLastFetch, { wipeLocalFirst, silent });
+    } else {
+      S.bank.state = 'unreachable';
+      if (!silent) S.bank.msg = 'Server non raggiungibile';
+    }
   } finally {
     S.bank.syncing = false;
     if (!silent || S.tab === 'account' || S.tab === 'dash') render();
@@ -1385,15 +1616,53 @@ async function runAIClassify() {
   }
 }
 
-// Cambio categoria con apprendimento: salva la regola per l'origine
-// normalizzata e la applica subito agli altri movimenti con la stessa
-// origine che non sono stati categorizzati a mano. Il movimento corretto
-// dall'utente diventa manuale (catManual): nessuna automazione lo tocca piu'.
+// Propone l'elenco dei movimenti simili dello stesso commerciante con categoria
+// diversa (ordinati per vicinanza di importo, tutti spuntati di default):
+// senza conferma esplicita non viene creata nessuna regola e nessun altro
+// movimento viene toccato.
+function queueCategoryConfirm(txList, t, c) {
+  const others = similarMerchantTxs(txList, t, c);
+  if (!others.length) { S.catConfirm = null; return; }
+  const merchant = String(t.name || merchantKey(t) || '').trim();
+  const items = others.map(x => ({
+    id: x.id,
+    date: x.date,
+    name: x.name || x.description || merchant || 'Movimento',
+    amount: Number(x.amount) || 0,
+    category: x.category || 'Altro',
+  }));
+  const ids = items.map(x => x.id);
+  S.catConfirm = { tx: t, category: c, merchant, items, ids, selectedIds: [...ids] };
+}
+
+// Cambio categoria manuale: si applica SOLO a questa transazione (catManual).
+// Nessuna regola viene creata o aggiornata in silenzio, nessuna riapplicazione
+// automatica agli altri movimenti.
 function applyCategory(tx, t, c) {
-  const learned = learnRule(store.learned, t, c);
-  store.learned = learned;
-  const base = tx.map(x => x.id === t.id ? { ...x, category: c, catManual: true } : x);
-  store.tx = applyLearnedRules(base, learned).tx;
+  const updated = { ...t, category: c, catManual: true };
+  const nextTx = tx.map(x => x.id === t.id ? updated : x);
+  store.tx = nextTx;
+  queueCategoryConfirm(nextTx, updated, c);
+}
+
+// Conferma esplicita «Applica ai selezionati»: applica la categoria SOLO ai
+// movimenti spuntati e crea/aggiorna la regola commerciante -> categoria SOLO
+// se tutti i candidati proposti sono stati selezionati.
+function confirmApplyCategorySelected() {
+  const cc = S.catConfirm;
+  S.catConfirm = null;
+  if (!cc) { render(); return; }
+  const res = applySimilarCategorySelection({
+    txs: store.tx,
+    learned: store.learned,
+    tx: cc.tx,
+    category: cc.category,
+    candidateIds: cc.ids,
+    selectedIds: cc.selectedIds,
+  });
+  if (res.ruleLearned) store.learned = res.learned;
+  if (res.appliedCount > 0) store.tx = res.tx;
+  render();
 }
 
 function saveTxDraft() {
@@ -1467,8 +1736,10 @@ function saveTxDraft() {
       recManual: true,
       seen: true,
     }, acc?.currency || 'EUR');
-    store.tx = [...store.tx, t];
+    const nextTx = [...store.tx, t];
+    store.tx = nextTx;
     S.month = periodOf(t.date, startDay());
+    if (d.catTouched) queueCategoryConfirm(nextTx, t, t.category);
   } else {
     const tx = store.tx, t = tx.find(x => x.id === d.id);
     if (t) {
@@ -1497,7 +1768,7 @@ function render() {
   document.body.classList.toggle('subscreen', Boolean(sc));
   $('#nav').innerHTML = sc ? '' : nav();
   if (!sc) {
-    $('#view').innerHTML = { overview, dash, plan, account }[S.tab]() + migrationModal();
+    $('#view').innerHTML = { overview, dash, plan, account }[S.tab]() + migrationModal() + catConfirmModal();
     return;
   }
   const views = {
@@ -1516,12 +1787,13 @@ function render() {
     recEdit: recEditScreen,
     goalEdit: goalEditScreen,
   };
-  $('#view').innerHTML = (views[sc.type] || dash)() + migrationModal();
+  $('#view').innerHTML = (views[sc.type] || dash)() + migrationModal() + catConfirmModal();
 }
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if (S.bank.confirmMigrate) { e.preventDefault(); S.bank.confirmMigrate = false; render(); }
+    if (S.catConfirm) { e.preventDefault(); S.catConfirm = null; render(); }
+    else if (S.bank.confirmMigrate) { e.preventDefault(); S.bank.confirmMigrate = false; render(); }
     else if (S.stack.length) { e.preventDefault(); popScreen(); }
   }
 });
@@ -1763,6 +2035,8 @@ document.addEventListener('click', e => {
   else if (b.id === 'bank-sync') requestManualBankSync();
   else if (d.bankmig === 'cancel') { S.bank.confirmMigrate = false; render(); }
   else if (d.bankmig === 'confirm') { S.bank.confirmMigrate = false; syncBank({ force: true, silent: false, wipeLocalFirst: true }); }
+  else if (d.catconfirm === 'only') { S.catConfirm = null; render(); }
+  else if (d.catconfirm === 'selected') confirmApplyCategorySelected();
   else if (b.id === 'bk-savetoken') { store.bankUrl = ($('#bk-url')?.value || '').trim(); store.bankToken = ($('#bk-token')?.value || '').trim(); S.bank.state = 'idle'; S.bank.msg = ''; render(); }
   else if (b.id === 'save-payer') { store.settings = { ...store.settings, salaryPayer: ($('#set-payer')?.value || '').trim() }; render(); }
   else if (b.id === 'pick') $('#file').click();
@@ -1826,7 +2100,19 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', e => {
-  if (e.target.dataset && e.target.dataset.labfor) {
+  if (e.target.dataset && e.target.dataset.catconfirmToggle && S.catConfirm) {
+    const id = e.target.dataset.catconfirmToggle;
+    const set = new Set(S.catConfirm.selectedIds || []);
+    if (e.target.checked) set.add(id); else set.delete(id);
+    S.catConfirm.selectedIds = S.catConfirm.ids.filter(x => set.has(x));
+    const selCount = S.catConfirm.selectedIds.length;
+    const total = S.catConfirm.ids.length;
+    const note = $('#catc-note');
+    if (note) note.textContent = catConfirmNoteText(selCount, total);
+    const applyBtn = $('[data-catconfirm="selected"]');
+    if (applyBtn) applyBtn.disabled = selCount === 0;
+  }
+  else if (e.target.dataset && e.target.dataset.labfor) {
     const c = e.target.dataset.labfor, v = e.target.value;
     const ov = { ...labelOverrides() };
     if (!v || v === (CATEGORY_LABELS[c] || '')) delete ov[c]; else ov[c] = v;
@@ -1873,10 +2159,19 @@ document.addEventListener('change', e => {
 applyTheme();
 render();
 
-// Auto-sync silenziosa all'avvio se l'ultima sincronizzazione ha piu' di 6 ore
-// (non parte in silenzio se esistono movimenti locali non ancora migrati: quelli richiedono conferma esplicita).
-if ((store.bankMigrated || store.tx.length === 0) && shouldAutoSyncBank(store.lastBankSync)) {
-  syncBank({ force: false, silent: true, wipeLocalFirst: false }).catch(() => {});
+// Gate salute Mac (attivo SOLO su *.ts.net): verifica la raggiungibilita' del
+// server all'avvio e a ogni ritorno in primo piano per evitare di mostrare dati
+// locali vecchi quando Tailscale e' spento sul telefono. Su tutti gli altri host
+// il comportamento resta invariato.
+if (HEALTH_GATE_ACTIVE) {
+  runHealthCheck({ triggerAutoSync: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') runHealthCheck({ triggerAutoSync: true });
+  });
+} else {
+  // Auto-sync silenziosa all'avvio se l'ultima sincronizzazione ha piu' di 6 ore
+  // (non parte in silenzio se esistono movimenti locali non ancora migrati: quelli richiedono conferma esplicita).
+  maybeAutoSyncBank();
 }
 
 // Service worker solo sul web (http/https): nella versione desktop macOS
