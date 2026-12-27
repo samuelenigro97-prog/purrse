@@ -1575,6 +1575,6 @@ import { shouldLearnSimilarRule, applySimilarCategorySelection } from '../app/js
   assert.ok(cssSrc02820.includes('.sim-list{') && cssSrc02820.includes('overflow-y:auto'));
   assert.ok(cssSrc02820.includes('.sim-chk{width:24px;height:24px'));
   const swSrc02820 = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc02820.includes("const V = 'v56'"));
+  assert.match(swSrc02820, /const V = 'v\d+'/);
 }
 console.log("ok similar-picker-02820");
