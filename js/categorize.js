@@ -133,6 +133,25 @@ export const isSaleText = t => {
   return /paypal/.test(text) && PAYPAL_CREDIT_RE.test(text);
 };
 
+// Addebito SEPA PayPal dell'abbonamento Google AI Pro (Google One),
+// 5,49 EUR/mese: identificato il 28/12/2026 tramite la ricevuta
+// Google Play del 02/12/2026. Le descrizioni bancarie degli addebiti
+// diretti SEPA PayPal sono tutte identiche ("ADEUDO A SU CARGO //
+// PAGO DE ADEUDO DIRECTO SEPA // N <riferimento> PayPal Europe...")
+// e il riferimento cambia a ogni addebito: ne' la chiave esercente
+// ("adeudo cargo pago", generica per tutti gli addebiti PayPal) ne'
+// una regola testuale possono distinguerlo dagli altri addebiti
+// PayPal. L'unico tratto stabile e' l'importo esatto
+// dell'abbonamento. Limite noto: un altro addebito SEPA PayPal da
+// esattamente 5,49 EUR verrebbe classificato «Tempo libero»; se
+// Google cambia il prezzo, la regola smette di agganciare e il
+// movimento torna alla regola generica PayPal (Shopping).
+export const isGoogleAiProPaypalDebit = t => {
+  if (Math.round((Number(t?.amount) || 0) * 100) !== -549) return false;
+  const text = `${t?.name || ''} ${t?.description || ''}`.toLowerCase();
+  return /paypal/.test(text) && /(adeudo|sepa|addebito)/.test(text);
+};
+
 export function categorize(t, learned = {}, customRules = []) {
   const name = String(t?.name || '');
   const desc = String(t?.description || '');
@@ -144,6 +163,13 @@ export function categorize(t, learned = {}, customRules = []) {
   // l'esercente del datore appreso come Shopping da un acquisto in
   // negozio) non deve mai spostarlo in una categoria di spesa.
   if (isSalaryText(t)) return 'Stipendio';
+
+  // 0b. REGOLA DURA (28/12/2026): l'addebito SEPA PayPal da 5,49 EUR
+  // e' l'abbonamento Google AI Pro identificato da ricevuta: sempre
+  // «Tempo libero». Vince su regole personalizzate e apprese per lo
+  // stesso motivo dello stipendio qui sopra: la sua chiave esercente
+  // e' quella generica di tutti gli addebiti diretti PayPal.
+  if (isGoogleAiProPaypalDebit(t)) return 'Tempo libero';
 
   // 1. Regole personalizzate dell'utente (massima priorità)
   for (const r of customRules) {

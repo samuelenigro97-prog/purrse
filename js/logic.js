@@ -2,7 +2,7 @@
 // divisione movimenti, stato budget, andamenti e confronti tra mesi, export.
 // Usata da app.js e coperta da tests/test.mjs.
 
-import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText, isSaleText } from './categorize.js';
+import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText, isSaleText, isGoogleAiProPaypalDebit } from './categorize.js';
 
 export const isTransfer = t => t && t.type === 'transfer';
 
@@ -1045,6 +1045,29 @@ export function migratePaypalRegali20261224(st) {
 
   st.fixPaypalRegali20261224 = true;
   return { ran: true, txFixed, rulesRemoved };
+}
+
+// Migrazione UNA TANTUM (28/12/2026): il movimento gia' salvato
+// dell'abbonamento Google AI Pro (addebito SEPA PayPal da -5,49 EUR,
+// identificato dalla ricevuta Google Play del 02/12/2026) passa a
+// «Tempo libero» con catManual: true. I futuri addebiti sono coperti
+// dalla regola dura isGoogleAiProPaypalDebit in categorize().
+// Protetta dal flag `store.fixGoogleAiPro20261228`, stessa forma
+// della migrazione PayPal/Regali del 24/12 qui sopra.
+export function migrateGoogleAiProTempoLibero20261228(st) {
+  if (!st || st.fixGoogleAiPro20261228) return { ran: false, txFixed: 0 };
+  let txFixed = 0;
+  const curTx = Array.isArray(st.tx) ? st.tx : [];
+  const nextTx = curTx.map(t => {
+    if (!t || isTransfer(t)) return t;
+    if (!isGoogleAiProPaypalDebit(t)) return t;
+    if (t.category === 'Tempo libero') return t;
+    txFixed++;
+    return { ...t, category: 'Tempo libero', catManual: true };
+  });
+  if (txFixed > 0) st.tx = nextTx;
+  st.fixGoogleAiPro20261228 = true;
+  return { ran: true, txFixed };
 }
 
 // Famiglia di intervallo tra due addebiti consecutivi: 'W' settimanale
