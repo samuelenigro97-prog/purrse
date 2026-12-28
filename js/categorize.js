@@ -120,6 +120,19 @@ export const isSalaryText = t => (Number(t?.amount) || 0) > 0
 // libero (solo non manuali, mai trasferimenti).
 export const isFitnessText = t => FITNESS_RE.test(`${t?.name || ''} ${t?.description || ''}`.toLowerCase());
 
+// Accrediti da vendita marketplace (v0.28.24): bonifici in entrata dai
+// pagatori delle vendite (Vinted, eBay, Subito, Mercatino Musicale) e
+// prelievi del saldo PayPal (bonifico PayPal in entrata). Un rimborso
+// PayPal su carta NON ha marcatori di bonifico e resta un rimborso.
+const SALE_TEXT_RE = /vinted|ebay|subito|mercatino\s+musicale/;
+const PAYPAL_CREDIT_RE = /transferencia|bonifico|accredito|withdrawal|prelievo/;
+export const isSaleText = t => {
+  if ((Number(t?.amount) || 0) <= 0) return false;
+  const text = `${t?.name || ""} ${t?.description || ""}`.toLowerCase();
+  if (SALE_TEXT_RE.test(text)) return true;
+  return /paypal/.test(text) && PAYPAL_CREDIT_RE.test(text);
+};
+
 export function categorize(t, learned = {}, customRules = []) {
   const name = String(t?.name || '');
   const desc = String(t?.description || '');

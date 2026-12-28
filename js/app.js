@@ -560,7 +560,7 @@ const salaryPayer = () => String(store.settings.salaryPayer || '').trim().toLowe
 // etichetta, obiettivi in euro dalle percentuali e risparmio reale.
 const ndData = () => {
   const totals = monthLabelTotals(scopedTx(), S.month, labelOverrides(), startDay());
-  const targets = splitTargets(totals.income, splitPct());
+  const targets = splitTargets(totals.income, splitPct(), totals.sales);
   const bars = ndBarMetrics(totals, targets);
   return {
     totals, targets,
