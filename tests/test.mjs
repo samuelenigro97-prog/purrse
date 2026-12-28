@@ -1580,3 +1580,52 @@ import { shouldLearnSimilarRule, applySimilarCategorySelection } from '../app/js
   assert.match(swSrc02820, /const V = 'v\d+'/);
 }
 console.log("ok similar-picker-02820");
+
+// v0.28.23: accrediti da vendita marketplace (Vinted, eBay, Subito,
+// Mercatino Musicale, bonifici/prelievi PayPal) vanno al 100% nel budget
+// Desideri: fuori da income e mai trattati come rimborsi.
+import { isSaleText } from '../app/js/categorize.js';
+{
+  // splitTargets: sales si somma intera solo al target Desideri (fun).
+  assert.deepEqual(splitTargets(2000, { save: 20, fixed: 50, fun: 30 }, 100), { save: 400, fixed: 1000, fun: 700 });
+
+  // Riconoscimento vendite vs rimborsi PayPal su carta / uscite.
+  const vintedSale = { id: 'vs1', date: '2026-12-14', amount: 37, name: 'MGP Vinted', description: 'MGP Vinted', category: 'Shopping', accountId: 'default' };
+  const paypalWithdraw = { id: 'vs2', date: '2026-12-15', amount: 50, name: 'Bonifico · PayPal', description: 'TRANSFERENCIA // PAYPAL', category: 'Shopping', accountId: 'default' };
+  const paypalCardRefund = { id: 'vs3', date: '2026-12-16', amount: 20, name: 'PayPal', description: 'PAGO CON TARJETA // PAYPAL', category: 'Shopping', accountId: 'default' };
+  const vintedBuy = { id: 'vs4', date: '2026-12-16', amount: -37, name: 'Vinted', description: 'Vinted', category: 'Shopping', accountId: 'default' };
+  assert.equal(isSaleText(vintedSale), true);
+  assert.equal(isSaleText(paypalWithdraw), true);
+  assert.equal(isSaleText(paypalCardRefund), false);
+  assert.equal(isSaleText(vintedBuy), false);
+  assert.equal(isRefund(vintedSale), false);
+  assert.equal(isRefund(paypalWithdraw), false);
+  assert.equal(isRefund(paypalCardRefund), true);
+
+  // monthLabelTotals: MGP Vinted +37 in Shopping NON netta Desideri e NON
+  // entra in income (sales = 37); rimborso generico Shopping continua a nettare.
+  const saleTxs = [
+    { id: 'st1', date: '2026-12-10', amount: 2000, name: 'Stipendio', description: 'Stipendio', category: 'Stipendio', accountId: 'default' },
+    { id: 'st2', date: '2026-12-12', amount: -100, name: 'Negozio', description: 'Negozio', category: 'Shopping', accountId: 'default' },
+    vintedSale,
+    { id: 'st3', date: '2026-12-15', amount: 20, name: 'Rimborso negozio', description: 'Rimborso negozio', category: 'Shopping', accountId: 'default' },
+  ];
+  const stTotals = monthLabelTotals(saleTxs, '2026-12', {}, 10);
+  assert.equal(stTotals.labels.desideri, 80); // 100 - 20 rimborso vero; +37 Vinted non netta
+  assert.equal(stTotals.income, 2000);        // +37 Vinted fuori da income
+  assert.equal(stTotals.sales, 37);
+  assert.equal(stTotals.spent, 80);
+
+  // forecastMonthEnd: con accredito vendita nel ciclo safeToSpend cresce
+  // dell'intero importo della vendita rispetto allo scenario senza vendita.
+  const baseTxs = [
+    { id: 'fc1', date: '2026-12-10', amount: 2000, name: 'Stipendio', description: 'Stipendio', category: 'Stipendio', accountId: 'default' },
+    { id: 'fc2', date: '2026-12-12', amount: -100, name: 'Negozio', description: 'Negozio', category: 'Shopping', accountId: 'default' },
+  ];
+  const fcNoSale = forecastMonthEnd(baseTxs, [], '2026-12-20', [{ id: 'default', name: 'Conto', initialBalance: 0 }], {}, 10);
+  const fcWithSale = forecastMonthEnd([...baseTxs, vintedSale], [], '2026-12-20', [{ id: 'default', name: 'Conto', initialBalance: 0 }], {}, 10);
+  assert.equal(Math.round(fcNoSale.safeToSpend * 100), 50000);   // 30% di 2000 = 600; 600 - 100 = 500
+  assert.equal(Math.round(fcWithSale.safeToSpend * 100), 53700); // 600 + 37 - 100 = 537
+  assert.equal(Math.round((fcWithSale.safeToSpend - fcNoSale.safeToSpend) * 100), 3700);
+}
+console.log("ok marketplace-sales-desideri-02823");

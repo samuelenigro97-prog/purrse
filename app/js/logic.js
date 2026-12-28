@@ -2,7 +2,7 @@
 // divisione movimenti, stato budget, andamenti e confronti tra mesi, export.
 // Usata da app.js e coperta da tests/test.mjs.
 
-import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText } from './categorize.js';
+import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText, isSaleText } from './categorize.js';
 
 export const isTransfer = t => t && t.type === 'transfer';
 
@@ -18,6 +18,7 @@ export const isExcluded = t => Boolean(t && (isTransfer(t) || t.excludeFromStats
 // in modo speciale.
 export function isRefund(t, overrides = {}) {
   if (!t || isExcluded(t) || (Number(t.amount) || 0) <= 0) return false;
+  if (isSaleText(t)) return false;
   return Boolean(labelForCategory(t.category, migrateLabelOverrides(overrides)));
 }
 
@@ -582,12 +583,15 @@ export function refundAllocations(txs, month, overrides = {}, startDay = 1) {
 // etichetta e dal totale speso solo per la quota nettata da
 // refundAllocations (mai oltre la spesa della sua categoria); l'eccedenza
 // è entrata vera e alza la base income. I bucket non vanno mai sotto zero.
+// Vendite marketplace (v0.28.24): gli accrediti da vendita (isSaleText)
+// restano fuori dalla base income (e non sono rimborsi) e vengono
+// restituiti a parte in sales per alzare solo il budget Desideri.
 // Identità: income = saved + necessita + desideri + unlabeled.
 export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
   const ov = migrateLabelOverrides(overrides);
   const allocs = refundAllocations(txs, month, ov, startDay);
   const labels = { necessita: 0, desideri: 0 };
-  let unlabeled = 0, income = 0, spent = 0;
+  let unlabeled = 0, income = 0, spent = 0, sales = 0;
   for (const t of txs || []) {
     if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) continue;
     const a = Number(t.amount) || 0;
@@ -598,14 +602,16 @@ export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
       else unlabeled += -a;
     } else if (a > 0) {
       const alloc = allocs.get(t) || 0;
-      if (alloc > 0) {
+      if (isSaleText(t)) {
+        sales += a;
+      } else if (alloc > 0) {
         const l = labelForCategory(t.category, ov);
         if (l && labels[l] !== undefined) { labels[l] -= alloc; spent -= alloc; }
         income += a - alloc;
       } else income += a;
     }
   }
-  return { labels, unlabeled, income, spent, saved: income - spent };
+  return { labels, unlabeled, income, spent, sales, saved: income - spent };
 }
 
 // Movimenti che compongono un totale del mese (drill-down): dalle sezioni
@@ -811,12 +817,13 @@ export function spendBarTone(pct) {
   return p >= 85 ? 'red' : p >= 50 ? 'yellow' : 'green';
 }
 
-// Obiettivi in euro dalle percentuali sulle entrate (default 20/50/30).
-export function splitTargets(income, pct = {}) {
+// Obiettivi in euro dalle percentuali sulle entrate (default 20/50/30);
+// le vendite marketplace (sales) si sommano intere al solo budget Desideri.
+export function splitTargets(income, pct = {}, sales = 0) {
   const n = (x, d) => (x === undefined || x === null || Number.isNaN(+x)) ? d : +x;
   const save = n(pct.save, 20), fixed = n(pct.fixed, 50), fun = n(pct.fun, 30);
   const inc = Number(income) || 0;
-  return { save: inc * save / 100, fixed: inc * fixed / 100, fun: inc * fun / 100 };
+  return { save: inc * save / 100, fixed: inc * fixed / 100, fun: inc * fun / 100 + (Number(sales) || 0) };
 }
 
 // Speso netto nel mese per un budget-entità: somma con segno dei movimenti
@@ -1257,12 +1264,13 @@ export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {
   // definizione v0.28.2 che sommava i restanti Nec+Des): conta solo
   // il restante del budget Desideri del ciclo, dagli stessi totali
   // della card Necessità & Desideri (monthLabelTotals + splitTargets
-  // con le percentuali dell'utente); un Desideri sforato (residuo
+  // con le percentuali dell'utente; il budget Desideri include le vendite
+  // del ciclo al 100%); un Desideri sforato (residuo
   // negativo) contribuisce 0, mai un valore negativo — stessa
   // convenzione di prima. La previsione fine ciclo qui sopra resta
   // il suo calcolo separato.
   const ndTotals = monthLabelTotals(txs, month, overrides, startDay);
-  const ndTargets = splitTargets(ndTotals.income, pct);
+  const ndTargets = splitTargets(ndTotals.income, pct, ndTotals.sales);
   const ndEnv = savingsEnvelope(ndTotals, ndTargets);
   const safeToSpend = Math.max(0, ndEnv.desRemaining);
   const dailyQuota = daysRemaining > 0 ? safeToSpend / daysRemaining : safeToSpend;
