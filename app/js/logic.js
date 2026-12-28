@@ -1253,18 +1253,18 @@ export function forecastMonthEnd(txs, recurrents, today, accounts, overrides = {
     if (!t || isExcluded(t) || periodOf(t.date, startDay) !== month) continue;
     cycleNet += Number(t.amount) || 0;
   }
-  // "Puoi spendere ancora" (v0.28.2, definizione che
-  // sostituisce il netto di ciclo della v0.26.1): è la somma dei
-  // RESTANTI dei due budget di spesa del ciclo — Necessità e
-  // Desideri — dagli stessi totali della card Necessità & Desideri
-  // (monthLabelTotals + splitTargets con le percentuali dell'utente):
-  // quanto spazio di budget resta davvero; un bucket sforato
-  // contribuisce 0, mai un valore negativo. La previsione fine ciclo
-  // qui sopra resta il suo calcolo separato.
+  // "Puoi spendere ancora" (aggiornamento 28/12/2026; sostituisce la
+  // definizione v0.28.2 che sommava i restanti Nec+Des): conta solo
+  // il restante del budget Desideri del ciclo, dagli stessi totali
+  // della card Necessità & Desideri (monthLabelTotals + splitTargets
+  // con le percentuali dell'utente); un Desideri sforato (residuo
+  // negativo) contribuisce 0, mai un valore negativo — stessa
+  // convenzione di prima. La previsione fine ciclo qui sopra resta
+  // il suo calcolo separato.
   const ndTotals = monthLabelTotals(txs, month, overrides, startDay);
   const ndTargets = splitTargets(ndTotals.income, pct);
   const ndEnv = savingsEnvelope(ndTotals, ndTargets);
-  const safeToSpend = Math.max(0, ndEnv.necRemaining) + Math.max(0, ndEnv.desRemaining);
+  const safeToSpend = Math.max(0, ndEnv.desRemaining);
   const dailyQuota = daysRemaining > 0 ? safeToSpend / daysRemaining : safeToSpend;
   return { month, cycleStart: range.start, cycleEnd: range.end, balance, saldo: balance, expectedIncome, entrateAttese: expectedIncome, expectedOut, usciteAttese: expectedOut, projectedVariable, spesaProiettata: projectedVariable, dailyAvg, mediaGiornaliera: dailyAvg, forecast, saldoPrevisto: forecast, cycleNet, nettoCiclo: cycleNet, safeToSpend, dailyQuota, quotaGiornaliera: dailyQuota, daysRemaining, giorniRestanti: daysRemaining };
 }

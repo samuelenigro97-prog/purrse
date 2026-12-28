@@ -472,20 +472,21 @@ assert.equal(fc.daysRemaining, 16);
 assert.equal(Math.round(fc.dailyAvg * 100), 2000); // 300 euro variabili in 15 giorni
 assert.equal(Math.round(fc.projectedVariable * 100), 32000);
 assert.equal(Math.round(fc.forecast * 100), Math.round((fc.balance + 1000 - 600 - 320) * 100));
-assert.equal(fc.safeToSpend, 0); // v0.28.2: senza percentuali N&D passate, lo spendable (restanti Nec+Des) è 0
+assert.equal(fc.safeToSpend, 0); // solo restante Desideri (28/12/2026) — qui entrate di dicembre 0, obiettivo 0, restante 0
 assert.equal(Math.round(fc.dailyQuota * 100), Math.round(fc.safeToSpend / 16 * 100));
 assert.equal(fc.saldoPrevisto, fc.forecast);
 console.log("ok forecast");
 
 // v0.26.1 regressione (segnalata il 17/12/2026): il saldo include i cicli
-// precedenti, il "puoi spendere ancora" no: solo il netto del ciclo.
+// precedenti, il "puoi spendere ancora" no. Dal 28/12/2026 conta solo
+// il restante del budget Desideri del ciclo (sostituisce la somma Nec+Des v0.28.2).
 const fcOld = forecastMonthEnd([
   { id: "o1", date: "2026-11-05", amount: 5000, name: "Stipendio", description: "Stipendio", category: "Stipendio", accountId: "default" },
   { id: "o2", date: "2026-12-02", amount: 100, name: "Vendita", description: "Vendita", category: "Altro", accountId: "default" },
   { id: "o3", date: "2026-12-03", amount: -30, name: "Conad", description: "Conad", category: "Alimentari e supermercati", accountId: "default" },
 ], [], "2026-12-15", [{ id: "default", name: "Conto", initialBalance: 0 }]);
 assert.equal(Math.round(fcOld.balance * 100), 507000);
-assert.equal(Math.round(fcOld.safeToSpend * 100), 5000); // v0.28.2: restanti Nec (obiettivo 100, spesi 50) + Des (0)
+assert.equal(Math.round(fcOld.safeToSpend * 100), 3000); // solo restante Desideri: obiettivo 30 - spesi 0 = 30 (il restante Nec 20 non conta); il saldo resta 5.070
 console.log("ok safeToSpend ciclo");
 
 // v0.19: medie per categoria — media mensile netta, rimborsi a scalare.
@@ -976,9 +977,9 @@ assert.ok(fcRef.projectedVariable < fcNoRef.projectedVariable);
 assert.equal(Math.round((fcNoRef.projectedVariable - fcRef.projectedVariable) * 100), Math.round(30 / 11 * 20 * 100));
 console.log('ok forecast-0281');
 
-// v0.28.2: «PUOI SPENDERE ANCORA» = somma dei RESTANTI dei budget
-// Necessità e Desideri del ciclo (nuova definizione, sostituisce
-// il netto di ciclo): replica dei totali reali della card N&D.
+// v0.28.2 -> aggiornamento 28/12/2026: «PUOI SPENDERE ANCORA» = solo il
+// RESTANTE del budget Desideri del ciclo (sostituisce la somma Nec+Des
+// della v0.28.2): replica dei totali reali della card N&D.
 const SP_REAL = [
   { id: 'p1', date: '2026-12-10', amount: 1768.66, name: 'Entrate ciclo', category: 'Altre entrate' },
   { id: 'p2', date: '2026-12-12', amount: -225.15, name: 'Spesa', category: 'Alimentari e supermercati' },
@@ -986,15 +987,15 @@ const SP_REAL = [
   { id: 'p4', date: '2026-12-14', amount: -23.93, name: 'Acquisto', category: 'Shopping' },
 ];
 const fcSpend = forecastMonthEnd(SP_REAL, [], '2026-12-20', [], {}, 10, {});
-assert.equal(Math.round(fcSpend.safeToSpend * 100), 111585); // 659,18 (884,33-225,15) + 456,67 (530,60-73,93), come in app
-assert.equal(Math.round(fcSpend.dailyQuota * 100), Math.round(1115.85 / 20 * 100)); // quota giornaliera sui giorni restanti
-// Un bucket sforato contribuisce 0, ma il suo sforamento riduce Necessità a cascata (v0.28.18).
+assert.equal(Math.round(fcSpend.safeToSpend * 100), 45667); // solo restante Desideri: 530,60 - 73,93 = 456,67 (Necessità 659,18 non conta)
+assert.equal(Math.round(fcSpend.dailyQuota * 100), Math.round(456.67 / 20 * 100)); // quota giornaliera sui giorni restanti
+// Un Desideri sforato contribuisce 0 (mai negativo), anche se Necessità ha ancora margine.
 const fcOver2 = forecastMonthEnd([
   { id: 'p5', date: '2026-12-10', amount: 1000, name: 'Entrate', category: 'Altre entrate' },
   { id: 'p6', date: '2026-12-12', amount: -400, name: 'Svago', category: 'Tempo libero' },
   { id: 'p7', date: '2026-12-13', amount: -100, name: 'Spesa', category: 'Alimentari e supermercati' },
 ], [], '2026-12-20', [], {}, 10, {});
-assert.equal(Math.round(fcOver2.safeToSpend * 100), 30000); // Desideri 400 > 300 (D=100 -> D_nec=100); Necessità 500-100-100 = 300 + Des 0
+assert.equal(Math.round(fcOver2.safeToSpend * 100), 0); // Desideri 400 > 300 (desRemaining = -100 -> 0); il restante Necessità (300) non conta
 console.log('ok spendable-0282');
 
 // v0.28.2: regola dura stipendio (dati generici) — vince su regole
@@ -1338,16 +1339,17 @@ import { ndBarMetrics } from '../app/js/logic.js';
   assert.equal(m4.save.leftPct, 75);
   assert.equal(m4.save.debtPct, 25);
 }
-// Coerenza «Puoi spendere ancora» con la cascata in forecastMonthEnd:
+// Coerenza «Puoi spendere ancora» in forecastMonthEnd (aggiornamento 28/12/2026):
 // entrate 2000 (50/30/20 -> Nec 1000, Des 600, Ris 400); Des 850 (D=250), Nec 200 ->
-// D_nec=250, D_ris=0, restante Nec = 550, safeToSpend = 550.
+// D_nec=250, D_ris=0, restante Nec = 550, restante Des = -250 -> safeToSpend = 0
+// (conta solo il restante Desideri, minimo 0).
 {
   const fcCasc = forecastMonthEnd([
     { id: 'c1', date: '2026-12-10', amount: 2000, name: 'Entrate', category: 'Altre entrate' },
     { id: 'c2', date: '2026-12-12', amount: -200, name: 'Spesa', category: 'Alimentari e supermercati' },
     { id: 'c3', date: '2026-12-13', amount: -850, name: 'Svago', category: 'Tempo libero' },
   ], [], '2026-12-20', [], {}, 10, {});
-  assert.equal(Math.round(fcCasc.safeToSpend * 100), 55000);
+  assert.equal(Math.round(fcCasc.safeToSpend * 100), 0);
 }
 // Verifica markup barre, CSS segmento rosso a destra e service worker v54.
 const appSrc02818 = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
