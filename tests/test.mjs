@@ -1812,3 +1812,52 @@ import { migrateContantiLabelOverride } from '../app/js/logic.js';
   assert.equal(Math.round(fcWith.safeToSpend * 100), 70000);
 }
 console.log("ok contanti-desideri-02826");
+
+// v0.28.27: ordinamento movimenti intra-giorno dal più recente al più vecchio
+import { cmpTxRecentFirst } from '../app/js/logic.js';
+{
+  // Caso reale 28/12/2026: 6 movimenti in ordine "vecchio prima" (come li mostrava l'app).
+  const day28 = [
+    { id: '140000073702407641261227234333025705', name: 'Fastweb', amount: -57.08, date: '2026-12-28' },
+    { id: '140000073711761930261228100729569061', name: 'Farmacia', amount: -8.30, date: '2026-12-28' },
+    { id: '140000073712288672261228104641603145', name: 'Capelli', amount: -18.00, date: '2026-12-28' },
+    { id: '140000073712501195261228110128580866', name: 'Bar', amount: -2.50, date: '2026-12-28' },
+    { id: '140000073715472947261228120913838877', name: 'Vinted', amount: 37.00, date: '2026-12-28' },
+    { id: '140000073717784740261228152804373611', name: 'Amazon', amount: -49.56, date: '2026-12-28' },
+  ];
+  const sorted = [...day28].sort(cmpTxRecentFirst);
+  assert.deepEqual(sorted.map(t => t.amount), [-49.56, 37.00, -2.50, -18.00, -8.30, -57.08]);
+
+  // Anche con movimenti mappati dal sync bancario (id UUID, id bancario in bankId).
+  let uSeq = 0;
+  const mappedDay28 = day28.map(r => mapBankTx(
+    { id: r.id, date: r.date, description: r.name, amount: r.amount },
+    { accountId: 'bank', idGen: () => `00000000-0000-4000-8000-00000000000${++uSeq}` },
+  ));
+  assert.deepEqual([...mappedDay28].sort(cmpTxRecentFirst).map(t => t.amount), [-49.56, 37.00, -2.50, -18.00, -8.30, -57.08]);
+
+  // Giorni diversi: 2026-12-29 con id piccolo precede 2026-12-28 anche con id bancario enorme.
+  const newerDay = { id: '1', date: '2026-12-29', amount: -5.00 };
+  const olderDay = { id: '999999999999999999999999999999999999', date: '2026-12-28', amount: -10.00 };
+  assert.ok(cmpTxRecentFirst(newerDay, olderDay) < 0);
+  assert.ok(cmpTxRecentFirst(olderDay, newerDay) > 0);
+  assert.deepEqual([olderDay, newerDay].sort(cmpTxRecentFirst).map(t => t.date), ['2026-12-29', '2026-12-28']);
+
+  // Id manuali (UUID) stessa data: 0 in entrambe le direzioni (ordine stabile preservato).
+  const m1 = { id: '550e8400-e29b-41d4-a716-446655440000', date: '2026-12-28', amount: -12.00 };
+  const m2 = { id: '6ba7b810-9dad-11d1-80b4-00c04fd430c8', date: '2026-12-28', amount: -24.00 };
+  assert.equal(cmpTxRecentFirst(m1, m2), 0);
+  assert.equal(cmpTxRecentFirst(m2, m1), 0);
+  assert.deepEqual([m1, m2].sort(cmpTxRecentFirst).map(t => t.id), [m1.id, m2.id]);
+  assert.deepEqual([m2, m1].sort(cmpTxRecentFirst).map(t => t.id), [m2.id, m1.id]);
+
+  // Confronto misto (UUID vs id numerico / bankId numerico) a parità di data: 0 in entrambe le direzioni.
+  assert.equal(cmpTxRecentFirst(m1, day28[0]), 0);
+  assert.equal(cmpTxRecentFirst(day28[0], m1), 0);
+  assert.equal(cmpTxRecentFirst(m1, mappedDay28[0]), 0);
+  assert.equal(cmpTxRecentFirst(mappedDay28[0], m1), 0);
+
+  // Stesso id numerico e stessa data: 0.
+  assert.equal(cmpTxRecentFirst(day28[0], { ...day28[0] }), 0);
+}
+console.log("ok sort-recent-first-02827");
