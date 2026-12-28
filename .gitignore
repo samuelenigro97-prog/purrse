@@ -3,6 +3,7 @@ app/bank-token.json
 backend/config.json
 backend/state.json
 backend/cache.json
+backend/receipts.json
 *.pem
 *.key
 .env

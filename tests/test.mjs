@@ -1629,3 +1629,45 @@ import { isSaleText } from '../app/js/categorize.js';
   assert.equal(Math.round((fcWithSale.safeToSpend - fcNoSale.safeToSpend) * 100), 3700);
 }
 console.log("ok marketplace-sales-desideri-02823");
+
+// v0.28.24: abbinamento movimento <-> ricevuta email (triangolazione Gmail)
+import { receiptSourceFor, matchReceipt } from '../app/js/logic.js';
+{
+  const eAmzOrder = { id: 'r-amz-1', source: 'amazon', kind: 'order', date: '2026-12-23', subject: 'Ordine Amazon', amount: 42.90, items: ['Cavo USB-C'], seller: 'Amazon.it', orderId: '404-111-222' };
+  const txAmz = { id: 't1', date: '2026-12-24', amount: -42.90, name: 'Amazon', description: 'AMZN Mktp IT' };
+  const m1 = matchReceipt(txAmz, [eAmzOrder]);
+  assert.ok(m1);
+  assert.equal(m1.confidence, 'esatto');
+  assert.equal(m1.entry.id, 'r-amz-1');
+
+  // eBay payoutId: match esatto indipendente dalla data
+  const eEbayPayout = { id: 'r-ebay-1', source: 'ebay', kind: 'payout', date: '2026-11-01', subject: 'Pagamento inviato', amount: 35.43, items: ['Articolo venduto'], seller: 'eBay', payoutId: '7939109836' };
+  const txEbay = { id: 't2', date: '2026-12-24', amount: 35.43, name: 'Bonifico · eBay', description: 'TRANSFERENCIA // P.7939109836 EBAY' };
+  const m2 = matchReceipt(txEbay, [eEbayPayout]);
+  assert.ok(m2);
+  assert.equal(m2.confidence, 'esatto');
+  assert.equal(m2.entry.id, 'r-ebay-1');
+
+  // Due entries amazon stesso importo entro ±2 giorni -> probabile (vince spedizione a parita' di distanza)
+  const eAmzShip = { id: 'r-amz-2', source: 'amazon', kind: 'shipment', date: '2026-12-23', subject: 'Spedito: Cavo USB-C', amount: 42.90, items: ['Cavo USB-C'], seller: 'Amazon.it', orderId: '404-111-222' };
+  const m3 = matchReceipt(txAmz, [eAmzOrder, eAmzShip]);
+  assert.ok(m3);
+  assert.equal(m3.confidence, 'probabile');
+  assert.equal(m3.entry.id, 'r-amz-2');
+
+  // Entry a 5 giorni di distanza -> probabile; a 10 giorni -> null
+  const eAmz5d = { ...eAmzOrder, id: 'r-amz-5d', date: '2026-12-19' };
+  const m4 = matchReceipt(txAmz, [eAmz5d]);
+  assert.ok(m4);
+  assert.equal(m4.confidence, 'probabile');
+  assert.equal(m4.entry.id, 'r-amz-5d');
+
+  const eAmz10d = { ...eAmzOrder, id: 'r-amz-10d', date: '2026-12-14' };
+  assert.equal(matchReceipt(txAmz, [eAmz10d]), null);
+
+  // Movimento senza famiglia (es. Lidl) -> null
+  const txLidl = { id: 't3', date: '2026-12-24', amount: -42.90, name: 'Lidl 4553', description: 'LIDL 4553 MILANO' };
+  assert.equal(receiptSourceFor(txLidl), null);
+  assert.equal(matchReceipt(txLidl, [eAmzOrder]), null);
+}
+console.log("ok match-receipt-02824");

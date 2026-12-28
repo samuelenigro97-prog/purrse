@@ -23,6 +23,9 @@ prefisso /bank da un reverse proxy sullo stesso dominio dell'app):
                             in linea col limite Enable Banking di ~4
                             letture al giorno); ?force=1 forza una
                             lettura fresca dalla banca.
+  GET /bank/receipts     -> indice ricevute email (richiede il token):
+                            {ok, generated_at, entries: [...]}
+                            Legge receipts.json nella stessa cartella.
 
 Credenziali: config.json nella stessa cartella (application_id, percorso
 del .pem, api_token). Firma JWT RS256 delegata a `openssl`.
@@ -291,6 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path in ("/bank/transactions", "/transactions"):
                 force = (query.get("force") or ["0"])[0] == "1"
                 self.handle_transactions(force)
+            elif path in ("/bank/receipts", "/receipts"):
+                self.handle_receipts()
             elif path in ("/bank", "/"):
                 cfg = load_config()
                 self.send_json({
@@ -333,6 +338,27 @@ class Handler(BaseHTTPRequestHandler):
             "last_fetch": cache.get("fetched_at"),
             "tx_count": len(cache.get("transactions") or []),
         })
+
+    def handle_receipts(self):
+        cfg = load_config()
+        if not self.require_token(cfg):
+            return
+        receipts_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "receipts.json"
+        )
+        try:
+            with open(receipts_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get("entries"), list):
+                self.send_json({
+                    "ok": True,
+                    "generated_at": data.get("generatedAt"),
+                    "entries": data["entries"],
+                })
+                return
+        except Exception:
+            pass
+        self.send_json({"ok": True, "generated_at": None, "entries": []})
 
     def handle_start(self):
         cfg = load_config()
