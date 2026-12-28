@@ -17,7 +17,7 @@ import {
   smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
   makeTransferPair, removeTxWithPeer, transferPeerOf,
   goalProgress, applyGoalContribution, normalizeRecurrent,
-  catSection, shouldEnableHealthGate, matchReceipt,
+  catSection, shouldEnableHealthGate, matchReceipt, cmpTxRecentFirst,
 } from './logic.js';
 
 // URL del backend banca (vedi cartella backend/ nel repo): vuoto = percorso
@@ -487,7 +487,7 @@ function dash() {
   const hasFilters = S.q || S.fType !== 'all' || S.fCat || S.fTag || S.fStar || S.fUnseen;
   const tx = filterTx(inMonth(S.month), {
     q: S.q, type: S.fType, category: S.fCat, tag: S.fTag, starred: S.fStar, unseen: S.fUnseen,
-  }).sort((a, b) => b.date.localeCompare(a.date));
+  }).sort(cmpTxRecentFirst);
 
 
   const savedFilters = Array.isArray(store.savedFilters) ? store.savedFilters : [];
@@ -1199,7 +1199,7 @@ function accEditScreen() {
 // netto in testa: la somma netta dell'elenco è il totale da cui si arriva.
 function sectionListScreen(sc) {
   const list = sectionMovements(scopedTx(), S.month, sc.sel, labelOverrides(), startDay())
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort(cmpTxRecentFirst);
   const net = -list.reduce((s, t) => s + (Number(t.amount) || 0), 0);
   return `<div class="subbar"><button class="tbtn" data-back="1">${icon('back', 22)} Indietro</button><span class="stitle">${esc(sc.title)}</span><span style="width:68px"></span></div>
   <div class="card total">Totale netto di ${monthLabel(S.month).toLowerCase()}: <b>${eur(net)}</b></div>

@@ -1509,3 +1509,29 @@ export function matchReceipt(t, entries = []) {
   const ambiguous = cands.length > 1 && cands[1].diff <= 2;
   return { entry: cands[0].e, confidence: cands[0].diff <= 2 && !ambiguous ? 'esatto' : 'probabile' };
 }
+
+// Ordinamento movimenti per le liste (Dashboard e drill-down):
+// - data decrescente (giorno più recente in cima);
+// - a parità di data: se entrambi i movimenti hanno un identificativo
+//   bancario interamente numerico (t.bankId, salvato dal sync Open
+//   Banking anche quando t.id è un UUID, oppure t.id se numerico
+//   direttamente), ordine numerico decrescente via BigInt (id più grande
+//   = registrato dopo = più recente prima); se pari, 0;
+// - in tutti gli altri casi (movimenti manuali UUID o confronti misti):
+//   0, così il sort stabile del motore JS preserva l'ordine della fonte.
+export function cmpTxRecentFirst(a, b) {
+  const da = String(a?.date || ''), db = String(b?.date || '');
+  if (da !== db) return db.localeCompare(da);
+  const numId = t => {
+    const bid = String(t?.bankId ?? '');
+    if (/^\d+$/.test(bid)) return bid;
+    const id = String(t?.id ?? '');
+    return /^\d+$/.test(id) ? id : '';
+  };
+  const na = numId(a), nb = numId(b);
+  if (na && nb) {
+    const ba = BigInt(na), bb = BigInt(nb);
+    return bb > ba ? 1 : bb < ba ? -1 : 0;
+  }
+  return 0;
+}
