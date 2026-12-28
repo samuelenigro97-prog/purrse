@@ -341,15 +341,15 @@ const monthMood = nd => mascotMood({
 });
 const MOOD_TXT = { contenta: 'Alla grande!', neutra: 'In equilibrio', 'in-rosso': 'In riserva…' };
 
-// Filtri globali in alto: chip wallet globale («Tutti i conti») + chip periodo
+// Filtri globali in alto: barra unica conto + mese
 const topChips = () => {
   const accName = S.accountId ? (accById(S.accountId)?.name || 'Conto') : 'Tutti i conti';
-  return `<div class="chips">
-    <button class="chip" data-pickacc="1">${icon('wallet', 16)} ${esc(accName)}</button>
-    <span class="mnav">
-      <button class="chip nav" data-m="-1" aria-label="Mese precedente">‹</button>
-      <button class="chip" data-pickmonth="1">${icon('plan', 16)} ${monthLabel(S.month)}</button>
-      <button class="chip nav" data-m="1" aria-label="Mese successivo">›</button>
+  return `<div class="topbar">
+    <button class="tb-acc" data-pickacc="1">${icon('wallet', 16)} <span>${esc(accName)}</span> <span class="tb-caret">▾</span></button>
+    <span class="tb-month">
+      <button class="tb-nav" data-m="-1" aria-label="Mese precedente">‹</button>
+      <button class="tb-mname" data-pickmonth="1">${monthLabel(S.month)}</button>
+      <button class="tb-nav" data-m="1" aria-label="Mese successivo">›</button>
     </span>
   </div>`;
 };
