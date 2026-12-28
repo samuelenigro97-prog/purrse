@@ -1420,3 +1420,46 @@ export function shouldEnableHealthGate(hostname) {
   const h = String(hostname || '').trim().toLowerCase();
   return h.endsWith('.ts.net') && h.length > '.ts.net'.length;
 }
+
+// Famiglia della ricevuta email abbinabile a un movimento.
+export function receiptSourceFor(t) {
+  const text = `${t?.name || ''} ${t?.description || ''}`.toLowerCase();
+  if (/amazon|amzn/.test(text)) return 'amazon';
+  if (/paypal/.test(text)) return 'paypal';
+  if (/ebay/.test(text)) return 'ebay';
+  if (/vinted/.test(text)) return 'vinted';
+  return null;
+}
+
+// Abbinamento movimento <-> ricevuta email (v0.28.25): stessa famiglia,
+// stesso importo assoluto; finestra date ±2 giorni = esatto, fino a
+// ±6 giorni o candidati multipli = probabile. Per i pagamenti eBay il
+// payoutId presente nella descrizione bancaria dà un match esatto
+// indipendente dalla data. A parità di distanza, per Amazon vince la
+// spedizione (è lei che genera l'addebito) sull'ordine.
+export function matchReceipt(t, entries = []) {
+  if (!t || !Array.isArray(entries) || !entries.length) return null;
+  const src = receiptSourceFor(t);
+  if (!src) return null;
+  const text = `${t.name || ''} ${t.description || ''}`;
+  for (const e of entries) {
+    if (e && e.source === 'ebay' && e.payoutId && text.includes(e.payoutId)) {
+      return { entry: e, confidence: 'esatto' };
+    }
+  }
+  const amt = Math.abs(Number(t.amount) || 0);
+  const dayMs = parseDay(t.date);
+  if (dayMs === null) return null;
+  const DAY = 86400000;
+  const cands = entries
+    .filter(e => e && e.source === src && Math.abs((Number(e.amount) || 0) - amt) < 0.005)
+    .map(e => {
+      const ed = parseDay(e.date);
+      return { e, diff: ed === null ? Infinity : Math.abs((ed - dayMs) / DAY) };
+    })
+    .filter(x => Number.isFinite(x.diff) && x.diff <= 6)
+    .sort((a, b) => (a.diff - b.diff) || ((a.e.kind === 'shipment' ? 0 : 1) - (b.e.kind === 'shipment' ? 0 : 1)));
+  if (!cands.length) return null;
+  const ambiguous = cands.length > 1 && cands[1].diff <= 2;
+  return { entry: cands[0].e, confidence: cands[0].diff <= 2 && !ambiguous ? 'esatto' : 'probabile' };
+}

@@ -17,7 +17,7 @@ import {
   smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
   makeTransferPair, removeTxWithPeer, transferPeerOf,
   goalProgress, applyGoalContribution, normalizeRecurrent,
-  catSection, shouldEnableHealthGate,
+  catSection, shouldEnableHealthGate, matchReceipt,
 } from './logic.js';
 
 // URL del backend banca (vedi cartella backend/ nel repo): vuoto = percorso
@@ -49,6 +49,7 @@ const store = {
   get assets() { return load('assets', '[]'); }, set assets(v) { localStorage.setItem('assets', JSON.stringify(v)); },
   get accounts() { return load('accounts', '[]'); }, set accounts(v) { localStorage.setItem('accounts', JSON.stringify(v)); },
   get rules() { return load('rules', '[]'); }, set rules(v) { localStorage.setItem('rules', JSON.stringify(v)); },
+  get receipts() { return load('receipts', '[]'); }, set receipts(v) { localStorage.setItem('receipts', JSON.stringify(v)); },
   get aiKey() { return localStorage.getItem('aiKey') || ''; }, set aiKey(v) { v ? localStorage.setItem('aiKey', v) : localStorage.removeItem('aiKey'); },
   get aiAuto() { return localStorage.getItem('aiAuto') !== '0'; }, set aiAuto(v) { localStorage.setItem('aiAuto', v ? '1' : '0'); },
   get bankToken() { return localStorage.getItem('bankToken') || ''; }, set bankToken(v) { v ? localStorage.setItem('bankToken', v) : localStorage.removeItem('bankToken'); },
@@ -127,6 +128,7 @@ if (localStorage.getItem('tx') === null) {
       pushDemo(D(7), 'Farmacia', -23.60, 'Salute e benessere');
       pushDemo(D(8), 'Supermercato', -92.63, 'Alimentari e supermercati', { desc: 'Spesa settimanale' });
       pushDemo(D(8), 'Cashback carta', 12.50, 'Altre entrate');
+      pushDemo(D(9), 'Amazon', -49.80, 'Shopping', { desc: 'AMZN Mktp IT — ordine demo' });
     }
   }
   demoTx.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
@@ -135,6 +137,21 @@ if (localStorage.getItem('tx') === null) {
     { id: 'risparmio', name: 'Conto risparmio', type: 'savings', initialBalance: 1200, currency: 'EUR' },
   ];
   store.tx = demoTx;
+  try {
+    if (!store.receipts.length) {
+      store.receipts = [{
+        id: 'demo-receipt-1',
+        source: 'amazon',
+        kind: 'shipment',
+        date: fmtD(addDays(cycStart, 9)),
+        subject: 'Spedito: "Esempio dimostrativo"',
+        amount: 49.80,
+        items: ['Articolo dimostrativo A', 'Articolo dimostrativo B'],
+        seller: 'Amazon.it',
+        orderId: '000-0000000-0000000',
+      }];
+    }
+  } catch {}
   store.recurrents = [
     { id: crypto.randomUUID(), nome: 'Affitto mensile', amount: -750, categoria: 'Casa', giorno: 11, cadence: 'monthly', accountId: 'default', attiva: true },
     { id: crypto.randomUUID(), nome: 'Fibra Internet Casa', amount: -24.99, categoria: 'Bollette e utenze', giorno: 27, cadence: 'monthly', accountId: 'default', attiva: true },
@@ -901,6 +918,19 @@ function txDetailScreen(id) {
   const tr = isTransfer(t);
   const sec = catSection(t.category, labelOverrides());
   const heroTile = tr ? badge('swap', '#8282a8', 64) : badge(cat(t.category).icon, cat(t.category).color, 64);
+  const rec = matchReceipt(t, store.receipts);
+  const recCard = rec ? (() => {
+    const e = rec.entry || {};
+    const conf = rec.confidence === 'esatto' ? 'Esatto' : 'Probabile';
+    const rows = [];
+    if (e.seller) rows.push(`<p style="font-size:15px;line-height:1.45;margin:0 0 4px"><b>Venditore:</b> ${esc(e.seller)}</p>`);
+    const items = Array.isArray(e.items) ? e.items.filter(Boolean) : [];
+    if (items.length) rows.push(`<p style="font-size:15px;line-height:1.45;margin:0 0 4px"><b>Articoli:</b> ${items.map(x => esc(x)).join(' · ')}</p>`);
+    if (e.orderId) rows.push(`<p style="font-size:15px;line-height:1.45;margin:0 0 4px"><b>Ordine:</b> ${esc(e.orderId)}</p>`);
+    const mailMeta = [e.subject ? esc(e.subject) : '', e.date ? esc(shortDate(e.date)) : ''].filter(Boolean).join(' · ');
+    if (mailMeta) rows.push(`<p style="font-size:13px;line-height:1.45;margin:4px 0 0;color:var(--m)">Email: ${mailMeta}</p>`);
+    return `<div class="card"><div class="sec" style="margin:0 0 6px"><span>Dalla ricevuta email</span><b>${esc(conf)}</b></div>${rows.join('')}</div>`;
+  })() : '';
 
   const pills = [];
   if (t.starred) pills.push('★ Preferito');
@@ -936,6 +966,7 @@ function txDetailScreen(id) {
     <div class="kvrow"><span class="kl">Dettagli grezzi</span><span class="kv raw"><span>${esc(t.description || t.name || '')}</span></span></div>
   </div>
 
+  ${recCard}
   ${t.note ? `<div class="card"><div class="sec" style="margin:0 0 6px"><span>Nota</span></div><p style="font-size:15px;line-height:1.45;white-space:pre-wrap">${esc(t.note)}</p></div>` : ''}
   ${t.receipt ? `<div class="card"><div class="sec" style="margin:0 0 6px"><span>Scontrino allegato</span><b data-delreceipt="${esc(t.id)}">Rimuovi</b></div><img class="receipt" src="${t.receipt}" alt="Scontrino"></div>` : ''}
 
@@ -1422,6 +1453,15 @@ async function fetchBankStatus() {
   if (S.tab === 'account' && !curScreen()) render();
 }
 
+async function fetchBankReceipts() {
+  try {
+    const res = await bankFetch('/receipts', BANK_STATUS_TIMEOUT_MS);
+    if (!res || !res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (data && data.ok && Array.isArray(data.entries)) store.receipts = data.entries;
+  } catch { /* best effort: il dettaglio mostra solo cio che ha gia */ }
+}
+
 function applyBankTransactions(data, { wipeLocalFirst = false, silent = false } = {}) {
   // Assicura l'esistenza del conto collegato (in migrazione rimuove il placeholder vuoto 'Conto principale')
   const baseAccounts = wipeLocalFirst
@@ -1463,6 +1503,7 @@ function applyBankTransactions(data, { wipeLocalFirst = false, silent = false } 
           : 'Conto già aggiornato, nessun nuovo movimento.';
     }
   }
+  fetchBankReceipts();
 }
 
 async function recoverForcedBankSync(prevLastFetch, { wipeLocalFirst = false, silent = false } = {}) {
