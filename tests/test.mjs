@@ -1671,3 +1671,44 @@ import { receiptSourceFor, matchReceipt } from '../app/js/logic.js';
   assert.equal(matchReceipt(txLidl, [eAmzOrder]), null);
 }
 console.log("ok match-receipt-02824");
+
+// v0.28.26 (Purrse v0.28.25): addebito SEPA PayPal Google AI Pro -> Tempo libero
+import { isGoogleAiProPaypalDebit } from '../app/js/categorize.js';
+import { migrateGoogleAiProTempoLibero20261228 } from '../app/js/logic.js';
+{
+  const descSepa = 'ADEUDO A SU CARGO // PAGO DE ADEUDO DIRECTO SEPA // N 2026336003213159 PayPal Europe S.a.r.l. et Cie S.C.A PayPal Europe S.a.r.l. et Cie S.C.A';
+  const tx549 = { id: 'g1', date: '2026-12-03', amount: -5.49, name: '', description: descSepa };
+  assert.equal(isGoogleAiProPaypalDebit(tx549), true);
+  assert.equal(categorize(tx549, {}, []), 'Tempo libero');
+  // vince anche su una regola appresa avvelenata sulla chiave generica PayPal
+  assert.equal(categorize(tx549, { 'adeudo cargo pago': 'Shopping' }, []), 'Tempo libero');
+
+  const tx3032 = { id: 'g2', date: '2026-11-17', amount: -30.32, name: '', description: descSepa };
+  assert.equal(isGoogleAiProPaypalDebit(tx3032), false);
+  assert.equal(categorize(tx3032, {}, []), 'Shopping');
+
+  // stesso importo ma pagamento con carta (non SEPA): la regola non aggancia
+  const txCard = { id: 'g3', date: '2026-12-03', amount: -5.49, name: 'PayPal', description: 'PAGO CON TARJETA // PAYPAL *QUALCOSA' };
+  assert.equal(isGoogleAiProPaypalDebit(txCard), false);
+  // accredito con stesso importo: mai
+  assert.equal(isGoogleAiProPaypalDebit({ id: 'g4', date: '2026-12-03', amount: 5.49, name: '', description: descSepa }), false);
+
+  // migrazione una tantum sul movimento gia' salvato
+  const st = {
+    fixGoogleAiPro20261228: false,
+    tx: [
+      { id: 'g1', date: '2026-12-03', amount: -5.49, name: '', description: descSepa, category: 'Shopping' },
+      { id: 'g2', date: '2026-11-17', amount: -30.32, name: '', description: descSepa, category: 'Shopping' },
+    ],
+    learned: {},
+  };
+  const mig = migrateGoogleAiProTempoLibero20261228(st);
+  assert.equal(mig.ran, true);
+  assert.equal(mig.txFixed, 1);
+  assert.equal(st.tx[0].category, 'Tempo libero');
+  assert.equal(st.tx[0].catManual, true);
+  assert.equal(st.tx[1].category, 'Shopping');
+  assert.equal(st.fixGoogleAiPro20261228, true);
+  assert.equal(migrateGoogleAiProTempoLibero20261228(st).ran, false);
+}
+console.log("ok google-ai-pro-02826");

@@ -11,7 +11,7 @@ import {
   labelSavingsRate, savingsEnvelope, ndBarMetrics, spendBarTone, savingsGoalSteps, numUp,
   migrateLabelOverrides,
   budgetSpent, recurringStatus, mascotMood,
-  similarMerchantTxs, applySimilarCategorySelection, applyLearnedRules, migratePaypalRegali20261224, applyRecurringDetection,
+  similarMerchantTxs, applySimilarCategorySelection, applyLearnedRules, migratePaypalRegali20261224, migrateGoogleAiProTempoLibero20261228, applyRecurringDetection,
   subscriptions, forecastMonthEnd, categoryAverages,
   CYCLE_START_DAY, cycleRange, cycleBudget, budgetShare, cumulativeCycleSeries,
   smartAlerts, alertKey, dismissAlerts, bulkSetCategory, bulkMarkSeen, serializeFilter, deserializeFilter,
@@ -57,6 +57,7 @@ const store = {
   get lastBankSync() { return localStorage.getItem('lastBankSync') || ''; }, set lastBankSync(v) { v ? localStorage.setItem('lastBankSync', v) : localStorage.removeItem('lastBankSync'); },
   get bankMigrated() { return localStorage.getItem('bankMigrated') === '1'; }, set bankMigrated(v) { v ? localStorage.setItem('bankMigrated', '1') : localStorage.removeItem('bankMigrated'); },
   get fixPaypalRegali20261224() { return localStorage.getItem('fixPaypalRegali20261224') === '1'; }, set fixPaypalRegali20261224(v) { v ? localStorage.setItem('fixPaypalRegali20261224', '1') : localStorage.removeItem('fixPaypalRegali20261224'); },
+  get fixGoogleAiPro20261228() { return localStorage.getItem('fixGoogleAiPro20261228') === '1'; }, set fixGoogleAiPro20261228(v) { v ? localStorage.setItem('fixGoogleAiPro20261228', '1') : localStorage.removeItem('fixGoogleAiPro20261228'); },
 };
 // Dati demo (solo copia pubblica Purrse): alla primissima apertura, quando
 // lo storage dei movimenti non e' mai stato scritto, l'app si popola di un
@@ -207,6 +208,7 @@ if (!store.settings.catSetV25) {
 // finite in Regali (tranne -128,00 EUR del 2026-12-22) e cancella le regole
 // apprese PayPal->Regali e Unieuro->Regali prima di riapplicare le regole.
 migratePaypalRegali20261224(store);
+migrateGoogleAiProTempoLibero20261228(store);
 
 // v0.16: a ogni caricamento le regole apprese si riapplicano ai movimenti
 // non categorizzati a mano e gli abbonamenti vengono rilevati dallo
