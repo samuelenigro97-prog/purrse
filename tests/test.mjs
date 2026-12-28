@@ -164,7 +164,7 @@ assert.equal(CATEGORY_LABELS['Tempo libero'], 'desideri');
 assert.equal(labelForCategory('Alimentari e supermercati'), 'necessita');
 assert.equal(labelForCategory('Shopping'), 'desideri');
 assert.equal(labelForCategory('Altro'), null);
-assert.equal(labelForCategory('Contanti e servizi bancari'), 'necessita');
+assert.equal(labelForCategory('Contanti e servizi bancari'), 'desideri');
 assert.equal(labelForCategory('Stipendio'), null);
 assert.equal(labelForCategory('Alimentari e supermercati', { 'Alimentari e supermercati': 'desideri' }), 'desideri');
 assert.equal(labelForCategory('Alimentari e supermercati', { 'Alimentari e supermercati': '' }), null);
@@ -362,17 +362,18 @@ assert.equal(isRefund(RT[6]), false);  // trasferimento interno
 assert.equal(isRefund(RT[1]), false);  // uscita, non entrata
 // Il rimborso resta un'entrata per il saldo del conto (contabilità invariata)
 assert.equal(accountBalance({ id: 'default', initialBalance: 0 }, RT.map(t => ({ ...t, accountId: 'default' }))), 2180);
-// Rimborsi oltre la spesa della stessa categoria (v0.27): il rimborso
-// netta solo fino al tetto della spesa; l'eccedenza è entrata vera e il
-// bucket non va mai negativo.
+// Rimborsi oltre la spesa della stessa categoria: il rimborso netta solo
+// fino al tetto della spesa; per categorie Desideri l'eccedenza va nel
+// canale sales (budget Desideri), non in income, e il bucket non va mai negativo.
 const rtOver = monthLabelTotals([
   { date: '2026-03-03', amount: -50, name: 'Netflix', category: 'Tempo libero' },
   { date: '2026-03-10', amount: 80, name: 'Rimborso', category: 'Tempo libero' },
 ], '2026-03');
 assert.equal(rtOver.labels.desideri, 0);
 assert.equal(rtOver.spent, 0);
-assert.equal(rtOver.income, 30); // 80 - 50 nettati: l'eccedenza alza la base
-assert.equal(rtOver.saved, 30);
+assert.equal(rtOver.income, 0);
+assert.equal(rtOver.sales, 30); // 80 - 50 nettati: eccedenza Desideri nel canale sales
+assert.equal(rtOver.saved, 0);
 // Rimborso in una categoria senza spesa nel periodo: tetto zero, quindi
 // non netta nulla ed è entrata piena; l'altra etichetta resta intatta.
 const rtOther = monthLabelTotals([
@@ -778,15 +779,16 @@ const ND27 = [
 ];
 const nd27 = monthLabelTotals(ND27, '2026-12');
 // L'accredito Shopping netta solo la spesa Shopping (100): bucket a zero,
-// mai negativo; i restanti 766,33 sono entrata vera e alzano la base X.
+// mai negativo; i restanti 766,33 (categoria Desideri) vanno nel canale sales.
 assert.equal(nd27.labels.desideri, 50); // solo Tempo libero: Shopping nettato a 0
 assert.equal(nd27.labels.necessita, 225.15);
 assert.equal(nd27.unlabeled, 70);
-assert.equal(Math.round(nd27.income * 100), 159473); // 828,40 + 766,33
-assert.equal(Math.round(nd27.spent * 100), 34515);   // 225,15 + 50 + 70 (Shopping nettato via)
-// Risparmio effettivo = entrate totali - uscite totali, mai oltre le entrate
-assert.equal(Math.round(nd27.saved * 100), Math.round((828.40 + 866.33 - 445.15) * 100));
-assert.ok(nd27.saved <= 828.40 + 866.33);
+assert.equal(Math.round(nd27.income * 100), 82840); // base X = solo Altre entrate
+assert.equal(Math.round(nd27.sales * 100), 76633);  // eccedenza Shopping (Desideri) in sales
+assert.equal(Math.round(nd27.spent * 100), 34515);  // 225,15 + 50 + 70 (Shopping nettato via)
+// Risparmio effettivo = income - spent, mai oltre le entrate
+assert.equal(Math.round(nd27.saved * 100), Math.round((828.40 - 345.15) * 100));
+assert.ok(nd27.saved <= 828.40);
 // Quadratura: Necessità + Desideri + Senza etichetta + Risparmio = X
 assert.equal(Math.round((nd27.labels.necessita + nd27.labels.desideri + nd27.unlabeled + nd27.saved) * 100), Math.round(nd27.income * 100));
 // Allocazioni: quota nettata per movimento, FIFO per data nella categoria
@@ -804,7 +806,8 @@ assert.deepEqual(idsOf(sectionMovements(ND27b, '2026-12', { label: 'desideri' })
 assert.deepEqual(idsOf(sectionMovements(ND27b, '2026-12', { category: 'Tempo libero' })), []);
 const nd27b = monthLabelTotals(ND27b, '2026-12');
 assert.equal(nd27b.labels.desideri, 200);
-assert.equal(nd27b.income, 500);
+assert.equal(nd27b.income, 0);
+assert.equal(nd27b.sales, 500);
 // Regali → Necessità: bucket delle spese obbligatorie.
 assert.equal(labelForCategory('Regali'), 'necessita');
 assert.equal(CATEGORY_LABELS['Regali'], 'necessita');
@@ -1712,3 +1715,100 @@ import { migrateGoogleAiProTempoLibero20261228 } from '../app/js/logic.js';
   assert.equal(migrateGoogleAiProTempoLibero20261228(st).ran, false);
 }
 console.log("ok google-ai-pro-02826");
+
+// v0.28.26: «Contanti e servizi bancari» passa a Desideri, routing generico
+// degli accrediti per sezione (Desideri -> sales), esclusione giroconto/cambio conto
+import { isOwnTransferText } from '../app/js/categorize.js';
+import { migrateContantiLabelOverride } from '../app/js/logic.js';
+{
+  // 1. Etichetta default 'desideri'; override esplicito 'necessita' vince.
+  assert.equal(labelForCategory('Contanti e servizi bancari'), 'desideri');
+  assert.equal(labelForCategory('Contanti e servizi bancari', { 'Contanti e servizi bancari': 'necessita' }), 'necessita');
+
+  // 2. Accredito generico in 'Contanti e servizi bancari' senza uscite nella categoria -> sales, NON income.
+  const noOut = monthLabelTotals([
+    { id: 'cd1', date: '2026-12-10', amount: 2000, name: 'Stipendio', category: 'Stipendio' },
+    { id: 'cd2', date: '2026-12-12', amount: 100, name: 'Bonifico ricevuto', category: 'Contanti e servizi bancari' },
+  ], '2026-12', {}, 10);
+  assert.equal(noOut.income, 2000);
+  assert.equal(noOut.sales, 100);
+  assert.equal(noOut.labels.desideri, 0);
+
+  // 3. Accredito in 'Contanti e servizi bancari' con uscita piu' piccola nella stessa categoria/ciclo:
+  // la quota fino all'uscita netta (labels.desideri ridotto), l'eccedenza va in sales.
+  const withSmallOut = monthLabelTotals([
+    { id: 'cd3', date: '2026-12-10', amount: 2000, name: 'Stipendio', category: 'Stipendio' },
+    { id: 'cd4', date: '2026-12-11', amount: -40, name: 'Prelievo ATM', category: 'Contanti e servizi bancari' },
+    { id: 'cd5', date: '2026-12-12', amount: -30, name: 'Amazon', category: 'Shopping' },
+    { id: 'cd6', date: '2026-12-13', amount: 100, name: 'Bonifico amico', category: 'Contanti e servizi bancari' },
+  ], '2026-12', {}, 10);
+  assert.equal(withSmallOut.labels.desideri, 30); // 40 nettati a 0, resta solo Shopping 30
+  assert.equal(withSmallOut.spent, 30);
+  assert.equal(withSmallOut.sales, 60);           // eccedenza 100 - 40 in sales
+  assert.equal(withSmallOut.income, 2000);
+
+  // 4. Rimborso in categoria Desideri (Shopping) interamente coperto dalla spesa: netta come oggi, sales invariato.
+  const fullCov = monthLabelTotals([
+    { id: 'cd7', date: '2026-12-10', amount: 2000, name: 'Stipendio', category: 'Stipendio' },
+    { id: 'cd8', date: '2026-12-11', amount: -120, name: 'Negozio', category: 'Shopping' },
+    { id: 'cd9', date: '2026-12-12', amount: 30, name: 'Rimborso negozio', category: 'Shopping' },
+  ], '2026-12', {}, 10);
+  assert.equal(fullCov.labels.desideri, 90);
+  assert.equal(fullCov.sales, 0);
+  assert.equal(fullCov.income, 2000);
+
+  // 5. Eccedenza di un accredito in categoria Necessita' (Alimentari e supermercati): va in income, non in sales.
+  const necExc = monthLabelTotals([
+    { id: 'cd10', date: '2026-12-10', amount: 2000, name: 'Stipendio', category: 'Stipendio' },
+    { id: 'cd11', date: '2026-12-11', amount: -40, name: 'Conad', category: 'Alimentari e supermercati' },
+    { id: 'cd12', date: '2026-12-12', amount: 100, name: 'Rimborso spesa', category: 'Alimentari e supermercati' },
+  ], '2026-12', {}, 10);
+  assert.equal(necExc.labels.necessita, 0);
+  assert.equal(necExc.income, 2060);
+  assert.equal(necExc.sales, 0);
+
+  // 6. Vendita Vinted (isSaleText) in Shopping: sales una sola volta, nessun doppio conteggio.
+  const vintedOnce = monthLabelTotals([
+    { id: 'cd13', date: '2026-12-10', amount: 2000, name: 'Stipendio', category: 'Stipendio' },
+    { id: 'cd14', date: '2026-12-12', amount: 45, name: 'MGP Vinted', description: 'MGP Vinted', category: 'Shopping' },
+  ], '2026-12', {}, 10);
+  assert.equal(vintedOnce.sales, 45);
+  assert.equal(vintedOnce.income, 2000);
+
+  // 7. Giroconto e Cambio conto: isExcluded true; esclusi da monthLabelTotals ma contano in accountBalance.
+  const txGiro = { id: 'cd15', date: '2026-12-12', amount: -50, name: 'Bonifico', description: 'Giroconto verso conto risparmio', category: 'Contanti e servizi bancari', accountId: 'default' };
+  const txCambio = { id: 'cd16', date: '2026-12-13', amount: 725, name: 'Accredito', description: 'Cambio conto da altra banca', category: 'Contanti e servizi bancari', accountId: 'default' };
+  assert.equal(isOwnTransferText(txGiro), true);
+  assert.equal(isOwnTransferText(txCambio), true);
+  assert.equal(isExcluded(txGiro), true);
+  assert.equal(isExcluded(txCambio), true);
+  const ownTot = monthLabelTotals([
+    { id: 'cd17', date: '2026-12-10', amount: 2000, name: 'Stipendio', category: 'Stipendio', accountId: 'default' },
+    txCambio,
+    txGiro,
+  ], '2026-12', {}, 10);
+  assert.equal(ownTot.income, 2000);
+  assert.equal(ownTot.sales, 0);
+  assert.equal(ownTot.labels.necessita, 0);
+  assert.equal(ownTot.labels.desideri, 0);
+  assert.equal(ownTot.unlabeled, 0);
+  assert.equal(accountBalance({ id: 'default', initialBalance: 0 }, [txCambio, txGiro]), 675);
+
+  // 8. migrateContantiLabelOverride: rimuove la chiave solo se 'necessita'; conserva 'desideri', '' e le altre chiavi.
+  const ovNec = { 'Contanti e servizi bancari': 'necessita', 'Shopping': 'necessita' };
+  const migNec = migrateContantiLabelOverride(ovNec);
+  assert.deepEqual(migNec, { 'Shopping': 'necessita' });
+  assert.equal(ovNec['Contanti e servizi bancari'], 'necessita'); // pura: non muta l'input
+  assert.deepEqual(migrateContantiLabelOverride({ 'Contanti e servizi bancari': 'desideri', 'Casa': 'necessita' }), { 'Contanti e servizi bancari': 'desideri', 'Casa': 'necessita' });
+  assert.deepEqual(migrateContantiLabelOverride({ 'Contanti e servizi bancari': '', 'Casa': 'necessita' }), { 'Contanti e servizi bancari': '', 'Casa': 'necessita' });
+
+  // 9. forecastMonthEnd: stipendio 2000 + accredito 'Bonifico ricevuto' +100 in 'Contanti e servizi bancari' -> safeToSpend 700 vs 600.
+  const baseFc = [{ id: 'cd18', date: '2026-12-10', amount: 2000, name: 'Stipendio', category: 'Stipendio', accountId: 'default' }];
+  const credFc = { id: 'cd19', date: '2026-12-14', amount: 100, name: 'Bonifico ricevuto', description: 'Bonifico ricevuto', category: 'Contanti e servizi bancari', accountId: 'default' };
+  const accFc = [{ id: 'default', name: 'Conto', initialBalance: 0 }];
+  const fcWithout = forecastMonthEnd(baseFc, [], '2026-12-20', accFc, {}, 10);
+  const fcWith = forecastMonthEnd([...baseFc, credFc], [], '2026-12-20', accFc, {}, 10);
+  assert.equal(Math.round(fcWithout.safeToSpend * 100), 60000);
+  assert.equal(Math.round(fcWith.safeToSpend * 100), 70000);
+}
+console.log("ok contanti-desideri-02826");

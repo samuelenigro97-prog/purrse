@@ -133,6 +133,12 @@ export const isSaleText = t => {
   return /paypal/.test(text) && PAYPAL_CREDIT_RE.test(text);
 };
 
+// Giroconto e cambio conto sono per definizione bancaria movimenti tra
+// conti dello stesso intestatario (trasferimenti interni, non entrate/
+// uscite reali): esclusi dalle statistiche via isExcluded, ma conteggiati
+// nel saldo del conto.
+export const isOwnTransferText = t => /giroconto|cambio\s+conto/.test((String(t?.name || '') + ' ' + String(t?.description || '')).toLowerCase());
+
 // Addebito SEPA PayPal dell'abbonamento Google AI Pro (Google One),
 // 5,49 EUR/mese: identificato il 28/12/2026 tramite la ricevuta
 // Google Play del 02/12/2026. Le descrizioni bancarie degli addebiti
@@ -202,7 +208,7 @@ export const CATEGORY_LABELS = {
   'Trasporti': 'necessita',
   'Salute e benessere': 'necessita',
   'Fitness': 'desideri',
-  'Contanti e servizi bancari': 'necessita',
+  'Contanti e servizi bancari': 'desideri',
   'Educazione e formazione': 'necessita',
   'Regali': 'necessita',
   'Ristoranti e bar': 'desideri',

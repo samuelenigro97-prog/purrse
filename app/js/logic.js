@@ -2,13 +2,14 @@
 // divisione movimenti, stato budget, andamenti e confronti tra mesi, export.
 // Usata da app.js e coperta da tests/test.mjs.
 
-import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText, isSaleText, isGoogleAiProPaypalDebit } from './categorize.js';
+import { CATEGORIES, LABEL_NAMES, labelForCategory, merchantKey, isSalaryText, isFitnessText, isSaleText, isOwnTransferText, isGoogleAiProPaypalDebit } from './categorize.js';
 
 export const isTransfer = t => t && t.type === 'transfer';
 
-// Escluso dalle statistiche (trasferimenti interni oppure flag esplicito del movimento).
-// Continua comunque a contare nel saldo del conto.
-export const isExcluded = t => Boolean(t && (isTransfer(t) || t.excludeFromStats));
+// Escluso dalle statistiche (trasferimenti interni, giroconti/cambi conto tra
+// conti propri oppure flag esplicito del movimento). Continua comunque a
+// contare nel saldo del conto.
+export const isExcluded = t => Boolean(t && (isTransfer(t) || t.excludeFromStats || isOwnTransferText(t)));
 
 // Rimborso: movimento in entrata (positivo, non escluso) la cui categoria ha
 // un'etichetta (Necessità/Desideri). Nelle statistiche di spesa NON conta
@@ -546,6 +547,18 @@ export function migrateLabelOverrides(overrides = {}) {
   return out;
 }
 
+// Migrazione una tantum override etichetta «Contanti e servizi bancari»:
+// se negli override salvati la chiave vale 'necessita' (il vecchio default),
+// la rimuove cosi' vale il nuovo default Desideri. Qualsiasi altro valore
+// ('desideri', '') e tutte le altre chiavi restano intatti.
+export function migrateContantiLabelOverride(overrides = {}) {
+  const out = { ...(overrides || {}) };
+  if (out['Contanti e servizi bancari'] === 'necessita') {
+    delete out['Contanti e servizi bancari'];
+  }
+  return out;
+}
+
 // Rimborsi veri del periodo (v0.27): un accredito con etichetta (isRefund)
 // netta il totale speso SOLO fino alla spesa della SUA categoria nello
 // stesso periodo — oltre quel tetto non è un rimborso ma un'entrata vera
@@ -574,18 +587,22 @@ export function refundAllocations(txs, month, overrides = {}, startDay = 1) {
 }
 
 // Totali del mese divisi per etichetta (Necessità/Desideri), uscite
-// senza etichetta a parte ed entrate: trasferimenti interni e movimenti
-// esclusi dalle statistiche restano fuori da tutto. Gli override passati
-// vengono prima normalizzati con migrateLabelOverrides, così i dati
-// salvati dalle versioni precedenti (blocco "Obblighi") contano già
-// come Necessità anche senza una migrazione esplicita a monte.
-// Totali NETTI con tetto (v0.27): un rimborso scala dal totale della sua
-// etichetta e dal totale speso solo per la quota nettata da
-// refundAllocations (mai oltre la spesa della sua categoria); l'eccedenza
-// è entrata vera e alza la base income. I bucket non vanno mai sotto zero.
-// Vendite marketplace (v0.28.24): gli accrediti da vendita (isSaleText)
-// restano fuori dalla base income (e non sono rimborsi) e vengono
-// restituiti a parte in sales per alzare solo il budget Desideri.
+// senza etichetta a parte ed entrate: trasferimenti interni, giroconti/cambi
+// conto tra conti propri e movimenti esclusi dalle statistiche restano fuori
+// da tutto. Gli override passati vengono prima normalizzati con
+// migrateLabelOverrides, così i dati salvati dalle versioni precedenti
+// (blocco "Obblighi") contano già come Necessità anche senza una migrazione
+// esplicita a monte.
+// Regola generica guidata dall'etichetta per gli accrediti (a > 0):
+// - Vendite marketplace (isSaleText): sempre intere nel canale sales (budget
+//   Desideri), fuori dalla base income e mai conteggiate due volte.
+// - Accredito con quota nettata (alloc > 0 da refundAllocations): netta
+//   labels[l] e spent fino al tetto della sua categoria (mai sotto zero);
+//   l'eventuale eccedenza (a - alloc) va nel canale sales se l'etichetta
+//   effettiva della categoria è 'desideri', altrimenti in income.
+// - Accredito senza quota nettata (alloc = 0): va nel canale sales se
+//   l'etichetta effettiva della categoria è 'desideri', altrimenti in income
+//   (categorie Necessità o senza etichetta invariate).
 // Identità: income = saved + necessita + desideri + unlabeled.
 export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
   const ov = migrateLabelOverrides(overrides);
@@ -602,13 +619,19 @@ export function monthLabelTotals(txs, month, overrides = {}, startDay = 1) {
       else unlabeled += -a;
     } else if (a > 0) {
       const alloc = allocs.get(t) || 0;
+      const l = labelForCategory(t.category, ov);
       if (isSaleText(t)) {
         sales += a;
       } else if (alloc > 0) {
-        const l = labelForCategory(t.category, ov);
         if (l && labels[l] !== undefined) { labels[l] -= alloc; spent -= alloc; }
-        income += a - alloc;
-      } else income += a;
+        const excess = a - alloc;
+        if (l === 'desideri') sales += excess;
+        else income += excess;
+      } else if (l === 'desideri') {
+        sales += a;
+      } else {
+        income += a;
+      }
     }
   }
   return { labels, unlabeled, income, spent, sales, saved: income - spent };

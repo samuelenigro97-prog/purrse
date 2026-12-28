@@ -9,7 +9,7 @@ import {
   accountBalance, totalBalance, ensureBankAccount, mapBankTx,
   mergeBankTransactions, shouldAutoSyncBank, monthLabelTotals, splitTargets,
   labelSavingsRate, savingsEnvelope, ndBarMetrics, spendBarTone, savingsGoalSteps, numUp,
-  migrateLabelOverrides,
+  migrateLabelOverrides, migrateContantiLabelOverride,
   budgetSpent, recurringStatus, mascotMood,
   similarMerchantTxs, applySimilarCategorySelection, applyLearnedRules, migratePaypalRegali20261224, migrateGoogleAiProTempoLibero20261228, applyRecurringDetection,
   subscriptions, forecastMonthEnd, categoryAverages,
@@ -199,6 +199,15 @@ if (!store.settings.catSetV25) {
   const s = store.settings, ov = s.labelOverrides || {}, nov = {};
   for (const [c, v] of Object.entries(ov)) { const nc = mapCat(c); if (!(nc in nov)) nov[nc] = v; }
   store.settings = { ...s, labelOverrides: nov, catSetV25: 1 };
+}
+
+// Migrazione una tantum: «Contanti e servizi bancari» passa a Desideri;
+// rimuove l'eventuale override salvato col vecchio default 'necessita'
+// cosi' vale il nuovo default. Gira una sola volta, preservando future
+// scelte manuali nell'editor.
+if (!store.settings.labelContantiDesideriV2827) {
+  const s = store.settings;
+  store.settings = { ...s, labelOverrides: migrateContantiLabelOverride(s.labelOverrides || {}), labelContantiDesideriV2827: 1 };
 }
 
 // Migrazione automatica: ogni movimento appartiene sempre a un conto
