@@ -1861,3 +1861,29 @@ import { cmpTxRecentFirst } from '../app/js/logic.js';
   assert.equal(cmpTxRecentFirst(day28[0], { ...day28[0] }), 0);
 }
 console.log("ok sort-recent-first-02827");
+
+// v0.28.28: barra unica conto/mese in topChips() e CSS .topbar
+{
+  const appSrc = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
+  const cssSrc = readFileSync(new URL('../app/style.css', import.meta.url), 'utf8');
+  const swSrc = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
+  const mTop = appSrc.match(/const topChips = \(\) => \{[\s\S]*?\n\};/);
+  assert.ok(mTop, 'topChips presente in app.js');
+  const topFn = mTop[0];
+  assert.ok(topFn.includes('<div class="topbar">'));
+  assert.ok(topFn.includes('<button class="tb-acc" data-pickacc="1">'));
+  assert.ok(topFn.includes("icon('wallet', 16)"));
+  assert.ok(topFn.includes('<span class="tb-caret">▾</span>'));
+  assert.ok(topFn.includes('<span class="tb-month">'));
+  assert.ok(topFn.includes('<button class="tb-nav" data-m="-1" aria-label="Mese precedente">‹</button>'));
+  assert.ok(topFn.includes('<button class="tb-mname" data-pickmonth="1">${monthLabel(S.month)}</button>'));
+  assert.ok(topFn.includes('<button class="tb-nav" data-m="1" aria-label="Mese successivo">›</button>'));
+  assert.ok(!topFn.includes("icon('plan'"));
+  assert.ok(!appSrc.includes('class="chips"'));
+  assert.ok(!appSrc.includes('class="mnav"'));
+  assert.ok(cssSrc.includes('.topbar{') && cssSrc.includes('.tb-acc{') && cssSrc.includes('.tb-caret{') && cssSrc.includes('.tb-month{') && cssSrc.includes('.tb-nav{') && cssSrc.includes('.tb-mname{'));
+  assert.ok(!cssSrc.includes('.chips{') && !cssSrc.includes('.mnav{'));
+  assert.ok(cssSrc.includes('.chip.nav{'), '.chip.nav preservata per calhead');
+  assert.match(swSrc, /const V = 'v\d+'/);
+}
+console.log("ok topbar-header-02828");
