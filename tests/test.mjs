@@ -1862,15 +1862,16 @@ import { cmpTxRecentFirst } from '../app/js/logic.js';
 }
 console.log("ok sort-recent-first-02827");
 
-// v0.28.28: barra unica conto/mese in topChips() e CSS .topbar
+// v0.28.28 + v0.28.29: barra unica titolo/conto/mese in topChips(title), logo libero in acctCard() e CSS .topbar / .herologo
 {
   const appSrc = readFileSync(new URL('../app/js/app.js', import.meta.url), 'utf8');
   const cssSrc = readFileSync(new URL('../app/style.css', import.meta.url), 'utf8');
   const swSrc = readFileSync(new URL('../app/sw.js', import.meta.url), 'utf8');
-  const mTop = appSrc.match(/const topChips = \(\) => \{[\s\S]*?\n\};/);
-  assert.ok(mTop, 'topChips presente in app.js');
+  const mTop = appSrc.match(/const topChips = \(title = ''\) => \{[\s\S]*?\n\};/);
+  assert.ok(mTop, 'topChips(title) presente in app.js');
   const topFn = mTop[0];
   assert.ok(topFn.includes('<div class="topbar">'));
+  assert.ok(topFn.includes('<span class="tb-title">${esc(title)}</span>'));
   assert.ok(topFn.includes('<button class="tb-acc" data-pickacc="1">'));
   assert.ok(topFn.includes("icon('wallet', 16)"));
   assert.ok(topFn.includes('<span class="tb-caret">▾</span>'));
@@ -1881,9 +1882,22 @@ console.log("ok sort-recent-first-02827");
   assert.ok(!topFn.includes("icon('plan'"));
   assert.ok(!appSrc.includes('class="chips"'));
   assert.ok(!appSrc.includes('class="mnav"'));
-  assert.ok(cssSrc.includes('.topbar{') && cssSrc.includes('.tb-acc{') && cssSrc.includes('.tb-caret{') && cssSrc.includes('.tb-month{') && cssSrc.includes('.tb-nav{') && cssSrc.includes('.tb-mname{'));
+  assert.ok(appSrc.includes("topChips('Dashboard')"));
+  assert.ok(appSrc.includes("topChips('Panoramica')"));
+  assert.ok(appSrc.includes("topChips('Pianificazione')"));
+  assert.ok(!appSrc.includes("brandHead('Dashboard')"));
+  assert.ok(!appSrc.includes("brandHead('Panoramica')"));
+  assert.ok(!appSrc.includes("brandHead('Pianificazione')"));
+  assert.ok(appSrc.includes('const brandHead ='), 'brandHead resta definito');
+  assert.ok(appSrc.includes("brandHead('Account')"), 'Account mantiene brandHead');
+  const mAcct = appSrc.match(/const acctCard = \(\) => \{[\s\S]*?\n\};/);
+  assert.ok(mAcct, 'acctCard presente in app.js');
+  assert.ok(mAcct[0].includes('<span class="herologo" aria-hidden="true"><img src="icons/purrse-mascot.webp" alt="">purrse</span>'));
+  assert.ok(!mAcct[0].includes('bico'), 'nessun cerchio .bico in acctCard');
+  assert.ok(cssSrc.includes('.topbar{') && cssSrc.includes('.tb-title{') && cssSrc.includes('.tb-acc{') && cssSrc.includes('.tb-caret{') && cssSrc.includes('.tb-month{') && cssSrc.includes('.tb-nav{') && cssSrc.includes('.tb-mname{'));
+  assert.ok(cssSrc.includes('.acctcard .herologo{') && cssSrc.includes('pointer-events:none'));
   assert.ok(!cssSrc.includes('.chips{') && !cssSrc.includes('.mnav{'));
   assert.ok(cssSrc.includes('.chip.nav{'), '.chip.nav preservata per calhead');
   assert.match(swSrc, /const V = 'v\d+'/);
 }
-console.log("ok topbar-header-02828");
+console.log("ok topbar-header-02829");

@@ -341,10 +341,11 @@ const monthMood = nd => mascotMood({
 });
 const MOOD_TXT = { contenta: 'Alla grande!', neutra: 'In equilibrio', 'in-rosso': 'In riserva…' };
 
-// Filtri globali in alto: barra unica conto + mese
-const topChips = () => {
+// Filtri globali in alto: barra unica titolo + conto + mese
+const topChips = (title = '') => {
   const accName = S.accountId ? (accById(S.accountId)?.name || 'Conto') : 'Tutti i conti';
   return `<div class="topbar">
+    <span class="tb-title">${esc(title)}</span>
     <button class="tb-acc" data-pickacc="1">${icon('wallet', 16)} <span>${esc(accName)}</span> <span class="tb-caret">▾</span></button>
     <span class="tb-month">
       <button class="tb-nav" data-m="-1" aria-label="Mese precedente">‹</button>
@@ -398,7 +399,7 @@ const acctCard = () => {
     const fc = forecastMonthEnd(txs, store.recurrents, today, accs, labelOverrides(), CYCLE_START_DAY, splitPct());
     spend = `<div class="spendrow"><div class="slab">Puoi spendere ancora</div><div class="samt">${eur(fc.safeToSpend)}</div><div class="ssub">fino al ${fullDate(fc.cycleEnd)} · ≈ ${eur(fc.dailyQuota)} al giorno</div></div>`;
   }
-  return `<button class="acctcard" data-pickacc="1" aria-label="Cambia conto"><div class="bal">${eur(bal)}</div><div class="pillrow"><span class="sub">${a ? esc(ACCOUNT_TYPES[a.type] || 'Conto') : 'Saldo totale'}</span></div>${spend}</button>`;
+  return `<button class="acctcard" data-pickacc="1" aria-label="Cambia conto"><span class="herologo" aria-hidden="true"><img src="icons/purrse-mascot.webp" alt="">purrse</span><div class="bal">${eur(bal)}</div><div class="pillrow"><span class="sub">${a ? esc(ACCOUNT_TYPES[a.type] || 'Conto') : 'Saldo totale'}</span></div>${spend}</button>`;
 };
 
 // Illustrazione obiettivo (v0.26): la mascotte Purrse in grande nella
@@ -499,7 +500,7 @@ function dash() {
 
   const dayBlocks = txDayBlocks(tx);
 
-  return `${brandHead('Dashboard')}${topChips()}${acctCard()}${store.tx.length ? goalCard() : ''}${store.tx.length ? forecastCard() : ''}${store.tx.length ? alertsCard() : ''}
+  return `${topChips('Dashboard')}${acctCard()}${store.tx.length ? goalCard() : ''}${store.tx.length ? forecastCard() : ''}${store.tx.length ? alertsCard() : ''}
     <input class="search" id="q" placeholder="Cerca movimenti, tag o note" value="${esc(S.q)}">
     
     
@@ -531,7 +532,7 @@ function compareCard() {
 }
 
 function overview() {
-  if (!store.tx.length) return `${brandHead('Panoramica')}<div class="empty">Nessun movimento.<br>Vai su <b>Account → Importa</b> per caricare il file della banca.</div>`;
+  if (!store.tx.length) return `${topChips('Panoramica')}<div class="empty">Nessun movimento.<br>Vai su <b>Account → Importa</b> per caricare il file della banca.</div>`;
   const { tx, earned, spent, rate } = stats(S.month), cats = spentBy(tx);
   const catAvgs = categoryAverages(scopedTx(), S.month, 6, labelOverrides(), startDay());
   // Budget del ciclo (v0.22): somma degli accrediti del datore di lavoro
@@ -549,7 +550,7 @@ function overview() {
   const rows = [['Entrate', earned, true],
     ...cats.map(([c, v]) => [c, v, false]),
     ...Object.keys(CATEGORIES).filter(c => !present.has(c)).map(c => [c, 0, false])];
-  return `${brandHead('Panoramica')}${topChips()}
+  return `${topChips('Panoramica')}
   <p class="hint" style="margin:0 2px 10px">Ciclo stipendio: ${fullDate(range.start)} – ${fullDate(range.end)}</p>
   <div class="rings">
     <div class="ringbox">${ring(cats.filter(([, v]) => v > 0), '')}<div class="ringc"><span class="s">−</span><b>${num(spent, 0)}€</b><small>spesi</small></div></div>
@@ -776,7 +777,7 @@ function plan() {
   // contributi manuali dall'editor dell'obiettivo. Non sono movimenti.
   const goalList = Array.isArray(store.goals) ? store.goals : [];
   const goalsSec = goalList.length ? `<div class="card"><div class="list bare">${goalList.map(g => { const pr = goalProgress(g); return `<button class="brow" data-goal="${esc(g.id)}"><div class="h"><span>${esc(g.nome)}</span><b>${num(pr.target, 0)}€</b></div><div class="bar"><i style="width:${pr.pct}%;background:#7c3aed"></i></div><div class="s"><span>${num(pr.saved)}€ salvati</span><span>${Math.round(pr.pct)}% · restano ${num(pr.remaining)}€</span></div></button>`; }).join('')}</div></div>` : '<div class="card"><p class="hint">Nessun obiettivo. Creane uno: nome e importo, poi aggiungi i risparmi a mano quando vuoi.</p></div>';
-  return `${brandHead('Pianificazione')}${topChips()}${savingsClub()}
+  return `${topChips('Pianificazione')}${savingsClub()}
   ${ndSection}
   <div class="sec"><span style="font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--t)">Categorie</span></div>${planCategories()}
   ${budgetSection}
